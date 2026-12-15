@@ -1,3 +1,4 @@
+// Package main provides the HTTP API entrypoint.
 package main
 
 import (

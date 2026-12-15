@@ -1,0 +1,24 @@
+#!/usr/bin/env sh
+set -eu
+
+STAGED_GO=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go' || true)
+
+if [ -n "$STAGED_GO" ]; then
+	UNFORMATTED_GOFMT=$(gofmt -l $STAGED_GO)
+	if [ -n "$UNFORMATTED_GOFMT" ]; then
+		echo "pre-commit: files not formatted with gofmt:"
+		echo "$UNFORMATTED_GOFMT"
+		echo "Run 'make fmt' and re-stage your changes."
+		exit 1
+	fi
+
+	UNFORMATTED_GOIMPORTS=$(goimports -l -local github.com/rizzsv/warticket-flashsale $STAGED_GO)
+	if [ -n "$UNFORMATTED_GOIMPORTS" ]; then
+		echo "pre-commit: imports not formatted with goimports:"
+		echo "$UNFORMATTED_GOIMPORTS"
+		echo "Run 'make fmt' and re-stage your changes."
+		exit 1
+	fi
+fi
+
+make lint
