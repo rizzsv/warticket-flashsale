@@ -38,6 +38,12 @@ func TestParse(t *testing.T) {
 				if cfg.ReservationTTL != 10*time.Minute {
 					t.Errorf("expected ReservationTTL 10m, got %s", cfg.ReservationTTL)
 				}
+				if cfg.SweeperInterval != 5*time.Second {
+					t.Errorf("expected SweeperInterval 5s, got %s", cfg.SweeperInterval)
+				}
+				if cfg.SweeperBatchSize != 100 {
+					t.Errorf("expected SweeperBatchSize 100, got %d", cfg.SweeperBatchSize)
+				}
 				if cfg.ShutdownTimeout != 15*time.Second {
 					t.Errorf("expected ShutdownTimeout 15s, got %s", cfg.ShutdownTimeout)
 				}
@@ -143,6 +149,22 @@ func TestParse(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "LOG_FORMAT",
+		},
+		{
+			name: "invalid SWEEPER_INTERVAL non-positive",
+			mutate: func(m map[string]string) {
+				m["SWEEPER_INTERVAL"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "SWEEPER_INTERVAL",
+		},
+		{
+			name: "invalid SWEEPER_BATCH_SIZE less than 1",
+			mutate: func(m map[string]string) {
+				m["SWEEPER_BATCH_SIZE"] = "0"
+			},
+			wantErr:     true,
+			errContains: "SWEEPER_BATCH_SIZE",
 		},
 	}
 
