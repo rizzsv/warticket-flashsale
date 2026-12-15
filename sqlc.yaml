@@ -1,0 +1,77 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    queries: "internal/catalog/queries"
+    schema: "migrations"
+    gen:
+      go:
+        package: "catalogdb"
+        out: "internal/catalog/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: false
+        emit_empty_slices: true
+        overrides:
+          - db_type: "uuid"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+            nullable: false
+
+  - engine: "postgresql"
+    queries: "internal/auth/queries"
+    schema: "migrations"
+    gen:
+      go:
+        package: "authdb"
+        out: "internal/auth/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: false
+        emit_empty_slices: true
+        overrides:
+          - db_type: "uuid"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+            nullable: false
+
+  - engine: "postgresql"
+    queries: "internal/reservation/queries"
+    schema: "migrations"
+    gen:
+      go:
+        package: "reservationdb"
+        out: "internal/reservation/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: false
+        emit_empty_slices: true
+        overrides:
+          - db_type: "uuid"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+            nullable: false
+
+  - engine: "postgresql"
+    queries: "internal/order/queries"
+    schema: "migrations"
+    gen:
+      go:
+        package: "orderdb"
+        out: "internal/order/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: false
+        emit_empty_slices: true
+        overrides:
+          - db_type: "uuid"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+            nullable: false
