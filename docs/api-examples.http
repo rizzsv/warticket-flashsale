@@ -4,14 +4,33 @@ GET http://localhost:8082/healthz
 ###
 GET http://localhost:8082/readyz
 
+### Register User
+POST http://localhost:8082/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "buyer@example.com",
+  "password": "StrongPassword123!"
+}
+
+### Login User (or seeded admin@warticket.local)
+POST http://localhost:8082/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "user1@warticket.local",
+  "password": "UserDev123!"
+}
+
 ### List Active / Upcoming Events (cursor pagination)
 GET http://localhost:8082/v1/events?limit=20
 
 ### Get Seeded Event Detail (Indie Showcase Jakarta)
 GET http://localhost:8082/v1/events/11111111-1111-1111-1111-111111111111
 
-### Create Event (Admin — JWT admin role enforced starting RIZ-14)
+### Create Event (Requires Admin JWT: Authorization: Bearer <ADMIN_JWT>)
 POST http://localhost:8082/v1/admin/events
+Authorization: Bearer <ADMIN_JWT>
 Content-Type: application/json
 
 {
