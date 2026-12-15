@@ -1,0 +1,31 @@
+### Health & Readiness
+GET http://localhost:8082/healthz
+
+###
+GET http://localhost:8082/readyz
+
+### List Active / Upcoming Events (cursor pagination)
+GET http://localhost:8082/v1/events?limit=20
+
+### Get Seeded Event Detail (Indie Showcase Jakarta)
+GET http://localhost:8082/v1/events/11111111-1111-1111-1111-111111111111
+
+### Create Event (Admin — JWT admin role enforced starting RIZ-14)
+POST http://localhost:8082/v1/admin/events
+Content-Type: application/json
+
+{
+  "name": "Summer Tech Summit",
+  "venue": "ICE BSD",
+  "starts_at": "2027-02-01T12:00:00Z",
+  "sale_starts_at": "2026-12-15T00:00:00Z",
+  "sale_ends_at": "2027-01-31T23:59:59Z",
+  "status": "PUBLISHED",
+  "categories": [
+    {
+      "name": "Early Bird",
+      "price_idr": 250000,
+      "quota": 50
+    }
+  ]
+}

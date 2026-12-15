@@ -25,8 +25,9 @@ const (
 // ReadinessChecker verifies that critical downstream dependencies are reachable.
 type ReadinessChecker func(ctx context.Context) error
 
-// NewRouter constructs the application HTTP router with request ID, access logging, panic recovery, and health routes.
-func NewRouter(cfg config.Config, log *slog.Logger, readiness ReadinessChecker) http.Handler {
+// NewRouter constructs the application HTTP router with request ID, access logging, panic recovery,
+// health routes, and optional domain route registrars.
+func NewRouter(cfg config.Config, log *slog.Logger, readiness ReadinessChecker, registrars ...func(chi.Router)) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -57,6 +58,12 @@ func NewRouter(cfg config.Config, log *slog.Logger, readiness ReadinessChecker) 
 			time.Sleep(devSlowDelay)
 			writeJSON(w, log, http.StatusOK, map[string]string{"status": "completed"})
 		})
+	}
+
+	for _, register := range registrars {
+		if register != nil {
+			register(r)
+		}
 	}
 
 	return r
