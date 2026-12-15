@@ -5,7 +5,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
@@ -14,16 +13,11 @@ import (
 )
 
 func TestIntegrationWithTxRollbackAndCommit(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("DATABASE_URL must be set for integration tests")
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	pool, err := New(ctx, Config{
-		URL:             dsn,
+		URL:             testPG.DSN,
 		MaxConns:        5,
 		MinConns:        1,
 		MaxConnLifetime: 10 * time.Minute,

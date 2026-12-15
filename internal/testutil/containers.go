@@ -1,0 +1,280 @@
+//go:build integration
+
+package testutil
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // registers pgx5:// driver
+	"github.com/golang-migrate/migrate/v4/source/iofs"
+	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
+	"github.com/testcontainers/testcontainers-go"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
+)
+
+const (
+	// PostgresImage is pinned to match deploy/docker-compose.dev.yml.
+	PostgresImage = "postgres:16.16-alpine"
+	// RedisImage is pinned to match deploy/docker-compose.dev.yml.
+	RedisImage = "redis:7.4.12-alpine"
+)
+
+// PostgresEnv owns a Testcontainers PostgreSQL instance with migrations applied and a pgxpool.
+type PostgresEnv struct {
+	Container *tcpostgres.PostgresContainer
+	DSN       string
+	Pool      *pgxpool.Pool
+}
+
+// RedisEnv owns a Testcontainers Redis instance and a connected go-redis client.
+type RedisEnv struct {
+	Container *tcredis.RedisContainer
+	URL       string
+	Client    *goredis.Client
+}
+
+// Stack bundles both PostgreSQL and Redis Testcontainers for package-level TestMain suites.
+type Stack struct {
+	Postgres *PostgresEnv
+	Redis    *RedisEnv
+}
+
+// StartPostgres starts a pinned PostgreSQL container, applies all SQL migrations from migrations/,
+// and returns a connected pgxpool.
+func StartPostgres(ctx context.Context) (*PostgresEnv, error) {
+	ctr, err := tcpostgres.Run(ctx, PostgresImage,
+		tcpostgres.WithDatabase("warticket_test"),
+		tcpostgres.WithUsername("warticket"),
+		tcpostgres.WithPassword("warticket"),
+		tcpostgres.BasicWaitStrategies(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("start postgres container: %w", err)
+	}
+
+	cleanupOnErr := func(cause error) (*PostgresEnv, error) {
+		return nil, errors.Join(cause, testcontainers.TerminateContainer(ctr))
+	}
+
+	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		return cleanupOnErr(fmt.Errorf("postgres connection string: %w", err))
+	}
+
+	if err := runMigrations(dsn); err != nil {
+		return cleanupOnErr(fmt.Errorf("run migrations: %w", err))
+	}
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return cleanupOnErr(fmt.Errorf("create pgxpool: %w", err))
+	}
+
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := pool.Ping(pingCtx); err != nil {
+		pool.Close()
+		return cleanupOnErr(fmt.Errorf("ping postgres container: %w", err))
+	}
+
+	return &PostgresEnv{
+		Container: ctr,
+		DSN:       dsn,
+		Pool:      pool,
+	}, nil
+}
+
+// TruncateAll clears all domain tables so each test starts from a clean database state.
+func (p *PostgresEnv) TruncateAll(ctx context.Context) error {
+	_, err := p.Pool.Exec(ctx, `
+		TRUNCATE TABLE
+			outbox_events,
+			idempotency_keys,
+			order_items,
+			orders,
+			reservations,
+			ticket_categories,
+			events,
+			users
+		RESTART IDENTITY CASCADE
+	`)
+	if err != nil {
+		return fmt.Errorf("truncate tables: %w", err)
+	}
+	return nil
+}
+
+// Close closes the connection pool and terminates the PostgreSQL container.
+func (p *PostgresEnv) Close(_ context.Context) error {
+	if p == nil {
+		return nil
+	}
+	if p.Pool != nil {
+		p.Pool.Close()
+	}
+	if p.Container != nil {
+		if err := testcontainers.TerminateContainer(p.Container); err != nil {
+			return fmt.Errorf("terminate postgres container: %w", err)
+		}
+	}
+	return nil
+}
+
+// StartRedis starts a pinned Redis container and returns a connected go-redis client.
+func StartRedis(ctx context.Context) (*RedisEnv, error) {
+	ctr, err := tcredis.Run(ctx, RedisImage)
+	if err != nil {
+		return nil, fmt.Errorf("start redis container: %w", err)
+	}
+
+	url, err := ctr.ConnectionString(ctx)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("redis connection string: %w", err), testcontainers.TerminateContainer(ctr))
+	}
+
+	opts, err := goredis.ParseURL(url)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("parse redis url: %w", err), testcontainers.TerminateContainer(ctr))
+	}
+
+	client := goredis.NewClient(opts)
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := client.Ping(pingCtx).Err(); err != nil {
+		return nil, errors.Join(
+			fmt.Errorf("ping redis container: %w", err),
+			client.Close(),
+			testcontainers.TerminateContainer(ctr),
+		)
+	}
+
+	return &RedisEnv{
+		Container: ctr,
+		URL:       url,
+		Client:    client,
+	}, nil
+}
+
+// Flush removes all keys in the Redis test database.
+func (r *RedisEnv) Flush(ctx context.Context) error {
+	if err := r.Client.FlushDB(ctx).Err(); err != nil {
+		return fmt.Errorf("flush redis db: %w", err)
+	}
+	return nil
+}
+
+// Close closes the Redis client and terminates the Redis container.
+func (r *RedisEnv) Close(_ context.Context) error {
+	if r == nil {
+		return nil
+	}
+	var errs []error
+	if r.Client != nil {
+		if err := r.Client.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close redis client: %w", err))
+		}
+	}
+	if r.Container != nil {
+		if err := testcontainers.TerminateContainer(r.Container); err != nil {
+			errs = append(errs, fmt.Errorf("terminate redis container: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// StartStack starts PostgreSQL (with migrations) and Redis containers concurrently.
+func StartStack(ctx context.Context) (*Stack, error) {
+	var (
+		pgEnv    *PostgresEnv
+		redisEnv *RedisEnv
+		pgErr    error
+		redisErr error
+		wg       sync.WaitGroup
+	)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		pgEnv, pgErr = StartPostgres(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		redisEnv, redisErr = StartRedis(ctx)
+	}()
+	wg.Wait()
+
+	if pgErr != nil || redisErr != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		return nil, errors.Join(pgErr, redisErr, pgEnv.Close(cleanupCtx), redisEnv.Close(cleanupCtx))
+	}
+
+	return &Stack{
+		Postgres: pgEnv,
+		Redis:    redisEnv,
+	}, nil
+}
+
+// Reset truncates PostgreSQL tables and flushes Redis keys between tests.
+func (s *Stack) Reset(ctx context.Context) error {
+	return errors.Join(s.Postgres.TruncateAll(ctx), s.Redis.Flush(ctx))
+}
+
+// Close terminates both PostgreSQL and Redis containers.
+func (s *Stack) Close(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	return errors.Join(s.Postgres.Close(ctx), s.Redis.Close(ctx))
+}
+
+func runMigrations(postgresDSN string) error {
+	migrationsDir, err := locateMigrationsDir()
+	if err != nil {
+		return err
+	}
+
+	srcDriver, err := iofs.New(os.DirFS(migrationsDir), ".")
+	if err != nil {
+		return fmt.Errorf("init iofs migration source: %w", err)
+	}
+
+	migrateURL := strings.Replace(postgresDSN, "postgres://", "pgx5://", 1)
+	m, err := migrate.NewWithSourceInstance("iofs", srcDriver, migrateURL)
+	if err != nil {
+		return fmt.Errorf("create migrate instance: %w", err)
+	}
+	upErr := m.Up()
+	if errors.Is(upErr, migrate.ErrNoChange) {
+		upErr = nil
+	}
+	srcErr, dbErr := m.Close()
+	if upErr != nil {
+		return errors.Join(fmt.Errorf("apply migrations up: %w", upErr), srcErr, dbErr)
+	}
+	return errors.Join(srcErr, dbErr)
+}
+
+func locateMigrationsDir() (string, error) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", errors.New("unable to resolve testutil file path")
+	}
+	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	dir := filepath.Join(repoRoot, "migrations")
+	if _, err := os.Stat(dir); err != nil {
+		return "", fmt.Errorf("migrations directory not found at %s: %w", dir, err)
+	}
+	return dir, nil
+}
