@@ -19,6 +19,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
+	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
 )
 
 func main() {
@@ -83,8 +84,22 @@ func run() error {
 	authHandler := auth.NewHandler(authSvc, log)
 
 	catalogRepo := catalog.NewPostgresRepository(pgPool)
+	stockStore := stock.NewRedisStore(redisClient)
+
+	publishedCats, err := catalogRepo.ListAllPublishedCategories(ctx)
+	if err != nil {
+		return fmt.Errorf("load published categories for warmup: %w", err)
+	}
+	seeds := make([]stock.CategorySeed, 0, len(publishedCats))
+	for _, c := range publishedCats {
+		seeds = append(seeds, stock.CategorySeed{ID: c.ID, Quota: c.Quota, Sold: c.Sold})
+	}
+	if err := stock.WarmUpAll(ctx, stockStore, seeds, log); err != nil {
+		return fmt.Errorf("warmup redis stock: %w", err)
+	}
+
 	catalogCache := catalog.NewRedisEventCache(redisClient)
-	catalogSvc := catalog.NewService(catalogRepo, pgPool, catalogCache, nil, log)
+	catalogSvc := catalog.NewService(catalogRepo, pgPool, catalogCache, stockStore, log)
 	catalogHandler := catalog.NewHandler(catalogSvc, log)
 
 	router := httpserver.NewRouter(cfg, log, readiness, func(r chi.Router) {
