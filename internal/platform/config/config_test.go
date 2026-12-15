@@ -1,0 +1,169 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func validBaseEnv() map[string]string {
+	return map[string]string{
+		"APP_ENV":      "dev",
+		"HTTP_PORT":    "8080",
+		"DATABASE_URL": "postgres://warticket:warticket@localhost:5432/warticket?sslmode=disable",
+		"REDIS_URL":    "redis://localhost:6379/0",
+		"AMQP_URL":     "amqp://guest:guest@localhost:5672/",
+		"JWT_SECRET":   "dev-only-secret-change-me",
+	}
+}
+
+func TestParse(t *testing.T) {
+	tests := []struct {
+		name        string
+		mutate      func(map[string]string)
+		wantErr     bool
+		errContains string
+		assertCfg   func(t *testing.T, cfg Config)
+	}{
+		{
+			name: "valid env with defaults",
+			assertCfg: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if cfg.AppEnv != "dev" {
+					t.Errorf("expected AppEnv dev, got %q", cfg.AppEnv)
+				}
+				if cfg.HTTPPort != 8080 {
+					t.Errorf("expected HTTPPort 8080, got %d", cfg.HTTPPort)
+				}
+				if cfg.ReservationTTL != 10*time.Minute {
+					t.Errorf("expected ReservationTTL 10m, got %s", cfg.ReservationTTL)
+				}
+				if cfg.ShutdownTimeout != 15*time.Second {
+					t.Errorf("expected ShutdownTimeout 15s, got %s", cfg.ShutdownTimeout)
+				}
+				if cfg.LogLevel != "info" {
+					t.Errorf("expected LogLevel info, got %q", cfg.LogLevel)
+				}
+				if cfg.EffectiveLogFormat() != "text" {
+					t.Errorf("expected EffectiveLogFormat text for dev, got %q", cfg.EffectiveLogFormat())
+				}
+			},
+		},
+		{
+			name: "valid prod env with custom overrides",
+			mutate: func(m map[string]string) {
+				m["APP_ENV"] = "prod"
+				m["HTTP_PORT"] = "9090"
+				m["RESERVATION_TTL"] = "5m"
+				m["SHUTDOWN_TIMEOUT"] = "20s"
+				m["LOG_LEVEL"] = "warn"
+			},
+			assertCfg: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if cfg.IsDev() {
+					t.Error("expected IsDev false in prod")
+				}
+				if cfg.EffectiveLogFormat() != "json" {
+					t.Errorf("expected EffectiveLogFormat json in prod, got %q", cfg.EffectiveLogFormat())
+				}
+				if cfg.ReservationTTL != 5*time.Minute {
+					t.Errorf("expected ReservationTTL 5m, got %s", cfg.ReservationTTL)
+				}
+				if cfg.ShutdownTimeout != 20*time.Second {
+					t.Errorf("expected ShutdownTimeout 20s, got %s", cfg.ShutdownTimeout)
+				}
+			},
+		},
+		{
+			name: "missing DATABASE_URL",
+			mutate: func(m map[string]string) {
+				delete(m, "DATABASE_URL")
+			},
+			wantErr:     true,
+			errContains: "DATABASE_URL",
+		},
+		{
+			name: "empty JWT_SECRET",
+			mutate: func(m map[string]string) {
+				m["JWT_SECRET"] = ""
+			},
+			wantErr:     true,
+			errContains: "JWT_SECRET",
+		},
+		{
+			name: "missing AMQP_URL",
+			mutate: func(m map[string]string) {
+				delete(m, "AMQP_URL")
+			},
+			wantErr:     true,
+			errContains: "AMQP_URL",
+		},
+		{
+			name: "invalid APP_ENV",
+			mutate: func(m map[string]string) {
+				m["APP_ENV"] = "local"
+			},
+			wantErr:     true,
+			errContains: "APP_ENV",
+		},
+		{
+			name: "invalid HTTP_PORT out of range",
+			mutate: func(m map[string]string) {
+				m["HTTP_PORT"] = "70000"
+			},
+			wantErr:     true,
+			errContains: "HTTP_PORT",
+		},
+		{
+			name: "invalid RESERVATION_TTL non-positive",
+			mutate: func(m map[string]string) {
+				m["RESERVATION_TTL"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "RESERVATION_TTL",
+		},
+		{
+			name: "invalid LOG_LEVEL",
+			mutate: func(m map[string]string) {
+				m["LOG_LEVEL"] = "verbose"
+			},
+			wantErr:     true,
+			errContains: "LOG_LEVEL",
+		},
+		{
+			name: "invalid LOG_FORMAT",
+			mutate: func(m map[string]string) {
+				m["LOG_FORMAT"] = "xml"
+			},
+			wantErr:     true,
+			errContains: "LOG_FORMAT",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			envMap := validBaseEnv()
+			if tc.mutate != nil {
+				tc.mutate(envMap)
+			}
+
+			cfg, err := Parse(envMap)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.errContains)
+				}
+				if !strings.Contains(err.Error(), tc.errContains) {
+					t.Fatalf("expected error containing %q, got %q", tc.errContains, err.Error())
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.assertCfg != nil {
+				tc.assertCfg(t, cfg)
+			}
+		})
+	}
+}

@@ -2,33 +2,42 @@
 package main
 
 import (
-	"encoding/json"
-	"log"
-	"net/http"
-	"time"
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/httpserver"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
 )
 
-func newMux() *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
-			log.Printf("write healthz response: %v", err)
-		}
-	})
-	return mux
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "startup error: %v\n", err)
+		os.Exit(1)
+	}
 }
 
-func main() {
-	srv := &http.Server{
-		Addr:              ":8080",
-		Handler:           newMux(),
-		ReadHeaderTimeout: 5 * time.Second,
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
 	}
 
-	log.Printf("starting api server on %s", srv.Addr)
-	if err := srv.ListenAndServe(); err != nil {
-		log.Fatal(err)
+	log := logger.New("warticket-api", cfg.AppEnv, cfg.LogLevel, cfg.EffectiveLogFormat())
+	router := httpserver.NewRouter(cfg, log, nil)
+	srv := httpserver.NewServer(cfg.HTTPAddr(), router)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := httpserver.Run(ctx, srv, log, cfg.ShutdownTimeout); err != nil {
+		log.Error("http server exited with error", slog.String("error", err.Error()))
+		return err
 	}
+
+	return nil
 }
