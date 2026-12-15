@@ -19,6 +19,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
+	"github.com/rizzsv/warticket-flashsale/internal/reservation"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
 )
 
@@ -102,9 +103,16 @@ func run() error {
 	catalogSvc := catalog.NewService(catalogRepo, pgPool, catalogCache, stockStore, log)
 	catalogHandler := catalog.NewHandler(catalogSvc, log)
 
+	resvRepo := reservation.NewPostgresRepository(pgPool)
+	resvLocker := reservation.NewRedisLocker(redisClient)
+	resvSvc := reservation.NewService(resvRepo, catalogRepo, stockStore, resvLocker, cfg.ReservationTTL, log)
+	resvHandler := reservation.NewHandler(resvSvc, log)
+
+	requireAuth := auth.RequireAuth(tokenMgr, log)
 	router := httpserver.NewRouter(cfg, log, readiness, func(r chi.Router) {
 		authHandler.RegisterRoutes(r)
-		catalogHandler.RegisterRoutes(r, auth.RequireAuth(tokenMgr, log), auth.RequireRole(auth.RoleAdmin, log))
+		catalogHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
+		resvHandler.RegisterRoutes(r, requireAuth)
 	})
 	srv := httpserver.NewServer(cfg.HTTPAddr(), router)
 

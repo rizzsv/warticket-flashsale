@@ -48,3 +48,21 @@ Content-Type: application/json
     }
   ]
 }
+
+### Create Reservation (Requires Bearer JWT; qty 1..4, holds stock for 10m)
+POST http://localhost:8082/v1/reservations
+Authorization: Bearer <USER_JWT>
+Content-Type: application/json
+
+{
+  "category_id": "aaaa1111-1111-1111-1111-111111111111",
+  "qty": 2
+}
+
+### Get Reservation Detail (Owner only)
+GET http://localhost:8082/v1/reservations/<RESERVATION_ID>
+Authorization: Bearer <USER_JWT>
+
+### Cancel Reservation (Owner only; releases stock back to Redis)
+DELETE http://localhost:8082/v1/reservations/<RESERVATION_ID>
+Authorization: Bearer <USER_JWT>
