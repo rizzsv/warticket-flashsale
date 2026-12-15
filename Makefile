@@ -31,7 +31,7 @@ while IFS= read -r line || [ -n "$$line" ]; do \
 done < "$(ENV_FILE)"
 endef
 
-.PHONY: help run run-worker build test test-integration lint fmt tidy compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new psql redis-cli
+.PHONY: help run run-worker build test test-integration lint fmt tidy compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
 
 help: ## Show available Make targets
 	@sh -c 'awk '\''BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?## / { printf "  %-18s %s\n", $$1, $$2 }'\'' $(MAKEFILE_LIST)'
@@ -94,6 +94,10 @@ migrate-status: ## Print current migration version
 migrate-new: ## Create a new SQL migration pair (usage: make migrate-new name=init)
 	@if [ -z "$(name)" ]; then echo "name is required, e.g. make migrate-new name=init" && exit 1; fi
 	migrate create -ext sql -dir migrations -seq $(name)
+
+seed: ## Seed local development data (idempotent)
+	@$(LOAD_ENV); \
+	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) exec -T postgres psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" < scripts/seed.sql
 
 psql: ## Open an interactive psql shell in the dev Postgres container
 	@$(LOAD_ENV); \

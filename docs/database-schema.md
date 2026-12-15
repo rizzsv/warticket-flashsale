@@ -1,0 +1,118 @@
+# Skema Database & ERD
+
+Dokumen ini menjelaskan Entity-Relationship Diagram (ERD) dan keputusan desain skema PostgreSQL yang diterapkan pada migrasi `000002_init_schema`.
+
+## Entity-Relationship Diagram
+
+```mermaid
+erDiagram
+    users {
+        uuid id PK
+        text email UK
+        text password_hash
+        text role
+        timestamptz created_at
+    }
+
+    events {
+        uuid id PK
+        text name
+        text venue
+        timestamptz starts_at
+        timestamptz sale_starts_at
+        timestamptz sale_ends_at
+        text status
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    ticket_categories {
+        uuid id PK
+        uuid event_id FK
+        text name
+        bigint price_idr
+        int quota
+        int sold
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    reservations {
+        uuid id PK
+        uuid user_id FK
+        uuid event_id FK
+        uuid category_id FK
+        int qty
+        text status
+        timestamptz expires_at
+        timestamptz released_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    orders {
+        uuid id PK
+        uuid user_id FK
+        uuid reservation_id UK
+        bigint total_idr
+        text status
+        text payment_ref UK
+        int version
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    order_items {
+        uuid id PK
+        uuid order_id FK
+        uuid category_id FK
+        int qty
+        bigint unit_price_idr
+    }
+
+    idempotency_keys {
+        uuid user_id PK
+        text key PK
+        text request_hash
+        int response_code
+        jsonb response_body
+        timestamptz created_at
+    }
+
+    outbox_events {
+        uuid id PK
+        text aggregate_type
+        uuid aggregate_id
+        text event_type
+        jsonb payload
+        timestamptz created_at
+        timestamptz published_at
+    }
+
+    events ||--o{ ticket_categories : "has"
+    users ||--o{ reservations : "creates"
+    events ||--o{ reservations : "scoped_to"
+    ticket_categories ||--o{ reservations : "holds"
+    users ||--o{ orders : "owns"
+    reservations ||--o| orders : "converts_to"
+    orders ||--o{ order_items : "contains"
+    ticket_categories ||--o{ order_items : "references"
+    users ||--o{ idempotency_keys : "scopes"
+```
+
+## Keputusan Desain Skema
+
+1. **Pertahanan terakhir oversell (`CHECK (sold >= 0 AND sold <= quota)`):**
+   Walaupun operasi reservasi cepat menggunakan Redis Lua, PostgreSQL adalah sumber kebenaran final. Constraint `CHECK` di `ticket_categories` memastikan update bug atau race condition di level aplikasi tidak pernah bisa meloloskan `sold > quota` atau nilai negatif.
+2. **Satu order per reservasi (`orders.reservation_id UNIQUE`):**
+   Constraint `UNIQUE` pada `reservation_id` mencegah satu reservasi dikonversi menjadi lebih dari satu order ketika terjadi double-submit atau concurrent checkout.
+3. **Nilai uang dalam integer Rupiah (`BIGINT`):**
+   `price_idr`, `total_idr`, dan `unit_price_idr` disimpan sebagai `BIGINT` (bukan `FLOAT`/`DOUBLE`) untuk menghindari galat pembulatan biner pada perhitungan finansial, dengan constraint `>= 0`.
+4. **Waktu selalu `TIMESTAMPTZ`:**
+   Seluruh kolom waktu (`starts_at`, `sale_starts_at`, `sale_ends_at`, `expires_at`, `created_at`, `updated_at`, `published_at`) menggunakan `TIMESTAMPTZ` agar konsisten dalam UTC di seluruh instance aplikasi dan database.
+5. **Satu reservasi aktif per user per event (`uq_reservations_user_event_held`):**
+   Partial unique index `UNIQUE (user_id, event_id) WHERE status = 'HELD'` menjadi jaring pengaman di level database bila lock Redis terlewat saat terjadi request paralel dari user yang sama, namun tetap mengizinkan user membuat reservasi baru setelah reservasi lama berstatus `RELEASED` atau `EXPIRED`.
+6. **Index sesuai pola akses kritis:**
+   - `idx_reservations_status_expires_at (status, expires_at)`: mempercepat query sweeper `FOR UPDATE SKIP LOCKED` untuk mencari reservasi kadaluarsa.
+   - `idx_outbox_events_unpublished (created_at) WHERE published_at IS NULL`: menjaga ukuran index outbox tetap kecil karena hanya mengindeks event yang belum terpublikasi.
+   - `idx_events_status_sale_window (status, sale_starts_at, id)`: mendukung pagination katalog event yang stabil.
