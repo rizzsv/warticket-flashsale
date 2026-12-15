@@ -28,6 +28,8 @@ type Config struct {
 	JWTTTL            time.Duration `env:"JWT_TTL" envDefault:"1h"`
 	JWTIssuer         string        `env:"JWT_ISSUER" envDefault:"warticket-api"`
 	ReservationTTL    time.Duration `env:"RESERVATION_TTL" envDefault:"10m"`
+	SweeperInterval   time.Duration `env:"SWEEPER_INTERVAL" envDefault:"5s"`
+	SweeperBatchSize  int32         `env:"SWEEPER_BATCH_SIZE" envDefault:"100"`
 	ShutdownTimeout   time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
 	LogLevel          string        `env:"LOG_LEVEL" envDefault:"info"`
 	LogFormat         string        `env:"LOG_FORMAT" envDefault:""`
@@ -78,6 +80,12 @@ func (c Config) validate() error {
 	}
 	if c.ReservationTTL <= 0 {
 		errs = append(errs, fmt.Errorf("RESERVATION_TTL must be positive, got %s", c.ReservationTTL))
+	}
+	if c.SweeperInterval <= 0 {
+		errs = append(errs, fmt.Errorf("SWEEPER_INTERVAL must be positive, got %s", c.SweeperInterval))
+	}
+	if c.SweeperBatchSize < 1 {
+		errs = append(errs, fmt.Errorf("SWEEPER_BATCH_SIZE must be >= 1, got %d", c.SweeperBatchSize))
 	}
 	if c.JWTTTL <= 0 {
 		errs = append(errs, fmt.Errorf("JWT_TTL must be positive, got %s", c.JWTTTL))

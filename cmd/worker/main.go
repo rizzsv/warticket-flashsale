@@ -1,0 +1,84 @@
+// Package main provides the background worker entrypoint for expired reservation sweeping.
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/rizzsv/warticket-flashsale/internal/catalog"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
+	"github.com/rizzsv/warticket-flashsale/internal/reservation"
+	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "worker startup error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	log := logger.New("warticket-worker", cfg.AppEnv, cfg.LogLevel, cfg.EffectiveLogFormat())
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pgPool, err := postgres.New(ctx, postgres.Config{
+		URL:             cfg.DatabaseURL,
+		MaxConns:        cfg.DBMaxConns,
+		MinConns:        cfg.DBMinConns,
+		MaxConnLifetime: cfg.DBMaxConnLifetime,
+		PingTimeout:     cfg.DBPingTimeout,
+	})
+	if err != nil {
+		return err
+	}
+	defer pgPool.Close()
+
+	redisClient, err := redis.New(ctx, cfg.RedisURL, cfg.RedisPingTimeout)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := redisClient.Close(); closeErr != nil {
+			log.Warn("close redis client", slog.String("error", closeErr.Error()))
+		}
+	}()
+
+	catalogRepo := catalog.NewPostgresRepository(pgPool)
+	resvRepo := reservation.NewPostgresRepository(pgPool)
+	stockStore := stock.NewRedisStore(redisClient)
+	resvLocker := reservation.NewRedisLocker(redisClient)
+
+	sweeper := reservation.NewSweeper(
+		resvRepo,
+		pgPool,
+		catalogRepo,
+		stockStore,
+		resvLocker,
+		cfg.SweeperInterval,
+		cfg.SweeperBatchSize,
+		log,
+	)
+
+	if err := sweeper.Run(ctx); err != nil {
+		log.Error("worker exited with error", slog.String("error", err.Error()))
+		return err
+	}
+
+	log.Info("worker shutdown complete")
+	return nil
+}

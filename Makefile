@@ -40,8 +40,8 @@ help: ## Show available Make targets
 run: ## Run the HTTP API server locally (loads .env or .env.example)
 	@$(LOAD_ENV); go run ./cmd/api
 
-run-worker: ## Run the background queue worker locally
-	go run ./cmd/worker
+run-worker: ## Run the background worker (reservation sweeper) locally
+	@$(LOAD_ENV); go run ./cmd/worker
 
 build: ## Build project binaries into bin/
 	go build -o bin/api$(BIN_EXT) ./cmd/api
