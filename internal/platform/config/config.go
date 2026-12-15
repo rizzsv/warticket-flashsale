@@ -25,6 +25,8 @@ type Config struct {
 	RedisURL          string        `env:"REDIS_URL,required,notEmpty"`
 	AMQPURL           string        `env:"AMQP_URL,required,notEmpty"`
 	JWTSecret         string        `env:"JWT_SECRET,required,notEmpty"`
+	JWTTTL            time.Duration `env:"JWT_TTL" envDefault:"1h"`
+	JWTIssuer         string        `env:"JWT_ISSUER" envDefault:"warticket-api"`
 	ReservationTTL    time.Duration `env:"RESERVATION_TTL" envDefault:"10m"`
 	ShutdownTimeout   time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
 	LogLevel          string        `env:"LOG_LEVEL" envDefault:"info"`
@@ -76,6 +78,9 @@ func (c Config) validate() error {
 	}
 	if c.ReservationTTL <= 0 {
 		errs = append(errs, fmt.Errorf("RESERVATION_TTL must be positive, got %s", c.ReservationTTL))
+	}
+	if c.JWTTTL <= 0 {
+		errs = append(errs, fmt.Errorf("JWT_TTL must be positive, got %s", c.JWTTTL))
 	}
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, fmt.Errorf("SHUTDOWN_TIMEOUT must be positive, got %s", c.ShutdownTimeout))

@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rizzsv/warticket-flashsale/internal/auth"
 	"github.com/rizzsv/warticket-flashsale/internal/catalog"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/httpserver"
@@ -70,13 +71,25 @@ func run() error {
 		)
 	}
 
+	tokenMgr, err := auth.NewTokenManager(cfg.JWTSecret, cfg.JWTIssuer, cfg.JWTTTL)
+	if err != nil {
+		return err
+	}
+	userRepo := auth.NewPostgresUserRepository(pgPool)
+	authSvc, err := auth.NewService(userRepo, tokenMgr)
+	if err != nil {
+		return err
+	}
+	authHandler := auth.NewHandler(authSvc, log)
+
 	catalogRepo := catalog.NewPostgresRepository(pgPool)
 	catalogCache := catalog.NewRedisEventCache(redisClient)
 	catalogSvc := catalog.NewService(catalogRepo, pgPool, catalogCache, nil, log)
 	catalogHandler := catalog.NewHandler(catalogSvc, log)
 
 	router := httpserver.NewRouter(cfg, log, readiness, func(r chi.Router) {
-		catalogHandler.RegisterRoutes(r)
+		authHandler.RegisterRoutes(r)
+		catalogHandler.RegisterRoutes(r, auth.RequireAuth(tokenMgr, log), auth.RequireRole(auth.RoleAdmin, log))
 	})
 	srv := httpserver.NewServer(cfg.HTTPAddr(), router)
 

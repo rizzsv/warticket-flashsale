@@ -99,9 +99,10 @@ migrate-new: ## Create a new SQL migration pair (usage: make migrate-new name=in
 	@if [ -z "$(name)" ]; then echo "name is required, e.g. make migrate-new name=init" && exit 1; fi
 	migrate create -ext sql -dir migrations -seq $(name)
 
-seed: ## Seed local development data (idempotent)
+seed: ## Seed local development events, categories, and dev users (idempotent)
 	@$(LOAD_ENV); \
-	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) exec -T postgres psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" < scripts/seed.sql
+	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) exec -T postgres psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" < scripts/seed.sql && \
+	go run ./cmd/seed
 
 psql: ## Open an interactive psql shell in the dev Postgres container
 	@$(LOAD_ENV); \
