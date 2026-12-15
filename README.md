@@ -1,0 +1,294 @@
+# War Tiket & Flash Sale (Go)
+
+[![Go Version](https://img.shields.io/badge/Go-1.26.2-00ADD8?logo=go)](https://go.dev/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![CI](https://img.shields.io/badge/CI-planned%20in%20W6-lightgrey)
+
+Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ribuan pengguna yang memperebutkan stok terbatas secara bersamaan. Sistem dirancang untuk mencegah **overselling** (stok terjual melebihi kuota), mencegah **double charge** saat terjadi retry atau duplikasi pembayaran, dan memastikan **tidak ada event transaksi yang hilang** saat proses gagal.
+
+> **Status saat ini — Phase W0 (Setup & Fondasi):** Repository ini baru berisi fondasi infrastruktur, konfigurasi, structured logging, graceful shutdown, konektivitas PostgreSQL & Redis, migrasi versi, serta quality tooling. Fitur bisnis (katalog, reservasi, checkout, outbox/queue, waiting room) belum diimplementasikan dan dijadwalkan pada milestone W1–W6.
+
+---
+
+## Tujuan & Batasan Phase W0
+
+**Sudah tersedia di W0:**
+- Struktur Go modular monolith (`cmd/`, `internal/`, `migrations/`, `deploy/`, `docs/adr/`).
+- Konfigurasi 12-factor dari environment variable dengan validasi fail-fast (`caarlos0/env/v11`).
+- HTTP server (`go-chi/chi/v5`) dengan middleware `RequestID` (`X-Request-ID`), `ClientIPFromRemoteAddr`, access log terstruktur (`log/slog`), panic recovery (`500`), probe `/healthz` & `/readyz`, serta graceful shutdown (`SIGINT`/`SIGTERM`, timeout 15s).
+- Infrastruktur dev Docker Compose: PostgreSQL (`16.16-alpine`) + Redis (`7.4.12-alpine`) dengan healthcheck, volume persisten, port override via env, client `pgxpool` & `go-redis`, serta alur migrasi `golang-migrate`.
+- Tooling kualitas kode: `Makefile`, `golangci-lint` (`v1.64.8`), `gofmt` + `goimports` (`v0.54.0`), dan `.githooks/pre-commit`.
+
+**Di luar scope W0 (belum dibangun):**
+- Skema tabel bisnis, katalog event, JWT auth, stok atomik Redis Lua, checkout idempoten, payment simulator, RabbitMQ/outbox relay, rate limit, waiting room, load test k6, dan GitHub Actions CI.
+
+---
+
+## Technology Stack & Versi (Aktual W0)
+
+| Area | Pilihan & Versi | Status |
+|---|---|---|
+| Bahasa | Go `1.26.2` | Implemented |
+| HTTP Router | `github.com/go-chi/chi/v5` `v5.5.0` | Implemented |
+| Config | `github.com/caarlos0/env/v11` `v11.4.2` | Implemented |
+| Logging | Go stdlib `log/slog` (JSON / Text) | Implemented |
+| PostgreSQL | `postgres:16.16-alpine` + `github.com/jackc/pgx/v5` `v5.9.2` (`pgxpool`) | Implemented |
+| Redis | `redis:7.4.12-alpine` + `github.com/redis/go-redis/v9` `v9.18.0` | Implemented |
+| Migration | `golang-migrate` CLI (`migrate` versi `dev`) | Implemented |
+| Linter & Formatter | `golangci-lint` `v1.64.8`, `gofmt`, `goimports` `v0.54.0` | Implemented |
+| Build & Dev Infra | GNU Make `4.4.1`, Docker Compose v2 | Implemented |
+| Queue / Load Test / CI | RabbitMQ, `sqlc`, Testcontainers, `k6`, GitHub Actions | Planned (W1–W6) |
+
+Lihat keputusan desain dan trade-off lengkap di [ADR-001: Arsitektur Monolith Modular dan Pemilihan Stack Awal](docs/adr/001-monolith-modular-dan-stack.md).
+
+---
+
+## Arsitektur (Draft W0)
+
+Diagram berikut menggambarkan komponen yang **sudah diimplementasikan di W0**, infrastruktur dev lokal, serta jalur komponen **planned** yang belum dibangun:
+
+```mermaid
+flowchart LR
+    Client["HTTP Client"] -->|"GET /healthz, /readyz"| Server["cmd/api (net/http + chi v5)"]
+
+    subgraph Implemented_W0["Implemented (Phase W0)"]
+        Config["internal/platform/config\n(env + fail-fast validation)"] -.->|"loads"| Server
+        Server -->|"middleware"| MW["RequestID + ClientIP +\nAccessLog + Recoverer"]
+        MW -->|"structured logs"| Logger["internal/platform/logger\n(log/slog JSON/Text)"]
+        Server -->|"pgxpool + Ping"| PGAdapter["internal/platform/postgres"]
+        Server -->|"go-redis + Ping"| RedisAdapter["internal/platform/redis"]
+    end
+
+    subgraph Dev_Infra["Dev Infrastructure (Docker Compose)"]
+        PG[("PostgreSQL 16.16-alpine\n:5436 -> 5432\nvolume: postgres_data")]
+        RD[("Redis 7.4.12-alpine\n:6382 -> 6379")]
+        Migrate["golang-migrate CLI\nmigrations/*.sql"] -->|"up / down / version"| PG
+    end
+
+    PGAdapter -->|"TCP"| PG
+    RedisAdapter -->|"TCP"| RD
+
+    subgraph Planned_W1_W4["Planned (Not Implemented in W0)"]
+        Domains["internal/catalog, reservation, order\n(W1–W3)"]
+        MQ["RabbitMQ + Outbox Relay + cmd/worker\n(W4)"]
+    end
+
+    Server -.->|"planned"| Domains
+    Domains -.->|"planned"| MQ
+```
+
+---
+
+## Struktur Repository
+
+```text
+.
+├── .githooks/                  # Git hooks lokal (pre-commit: gofmt, goimports, make lint)
+├── .github/
+│   ├── ISSUE_TEMPLATE/bug.md   # Template laporan bug
+│   └── pull_request_template.md
+├── cmd/
+│   ├── api/                    # Entrypoint HTTP API (main.go, main_test.go)
+│   └── worker/                 # Placeholder entrypoint queue worker (doc.go)
+├── deploy/
+│   └── docker-compose.dev.yml  # Postgres 16.16-alpine & Redis 7.4.12-alpine dev
+├── docs/
+│   └── adr/
+│       └── 001-monolith-modular-dan-stack.md
+├── internal/
+│   ├── catalog/                # Domain katalog (placeholder doc.go, W1)
+│   ├── order/                  # Domain order (placeholder doc.go, W3)
+│   ├── reservation/            # Domain reservasi (placeholder doc.go, W1-2)
+│   └── platform/               # Adapter shared infra
+│       ├── config/             # Parsing & validasi env
+│       ├── httpserver/         # Chi router, middleware, health/readiness, graceful shutdown
+│       ├── logger/             # Wrapper log/slog
+│       ├── postgres/           # pgxpool wrapper & sanitasi error
+│       └── redis/              # go-redis wrapper & sanitasi error
+├── loadtest/                   # Placeholder skrip k6 (W5)
+├── migrations/
+│   ├── 000001_init.up.sql      # Baseline migration (SELECT 1)
+│   └── 000001_init.down.sql    # Rollback baseline migration
+├── scripts/                    # Placeholder utility scripts
+├── .editorconfig
+├── .env.example                # Contoh konfigurasi env tanpa secret asli
+├── .gitattributes              # Normalisasi line ending LF
+├── .gitignore
+├── .golangci.yml               # Konfigurasi golangci-lint v1.64.8
+├── go.mod
+├── go.sum
+├── LICENSE
+├── Makefile
+└── README.md
+```
+
+---
+
+## Prasyarat & Instalasi Tooling
+
+1. **Go `1.26.2`** ([go.dev/dl](https://go.dev/dl/))
+2. **Docker & Docker Compose v2** (Docker Desktop di Windows/macOS atau Docker Engine di Linux)
+3. **GNU Make `4.4.1`**
+   - Windows: `winget install --id ezwinports.make --exact`
+   - Linux/macOS: tersedia lewat package manager (`apt`/`brew`)
+4. **C Compiler (`gcc`) untuk `go test -race`:**
+   - Windows: MSYS2 UCRT64 (`C:\msys64\ucrt64\bin\gcc.exe`) — `Makefile` otomatis mengaktifkan `CGO_ENABLED=1` dan menambahkan path tersebut di Windows.
+5. **CLI Quality & Migration Tools:**
+   - `golangci-lint` `v1.64.8`
+   - `goimports` `v0.54.0`: `go install golang.org/x/tools/cmd/goimports@v0.54.0`
+   - `golang-migrate` CLI (`migrate` dengan tag `postgres`)
+
+Aktifkan Git hooks lokal setelah clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+---
+
+## Setup Environment (`.env.example`)
+
+Pada clone baru, `Makefile` otomatis membaca `.env` jika ada, atau fallback ke `.env.example` tanpa menimpa environment variable yang sudah di-export di shell.
+
+Jika ingin menyesuaikan konfigurasi lokal sendiri:
+
+```sh
+cp .env.example .env
+```
+
+Daftar variabel di `.env.example`:
+
+| Variabel | Default di `.env.example` | Wajib | Keterangan |
+|---|---|---|---|
+| `APP_ENV` | `dev` | Ya | `dev`, `staging`, atau `prod`. Route `/debug/slow` **hanya aktif saat `APP_ENV=dev`**. |
+| `HTTP_PORT` | `8082` | Ya | Port HTTP API (default `8082` menghindari bentrok port `8080` lokal). |
+| `SHUTDOWN_TIMEOUT` | `15s` | Default `15s` | Batas waktu graceful shutdown untuk request aktif. |
+| `LOG_LEVEL` | `debug` | Default `info` | `debug`, `info`, `warn`, atau `error`. |
+| `LOG_FORMAT` | `json` | Opsional | `json` atau `text` (kosong: `text` di `dev`, `json` di `prod`). |
+| `POSTGRES_PORT` | `5436` | Compose override | Port host PostgreSQL (default `5436` menghindari bentrok `5432` lokal; port container tetap `5432`). |
+| `POSTGRES_USER` | `warticket` | Compose | User dev PostgreSQL. |
+| `POSTGRES_PASSWORD` | `warticket` | Compose | Password dummy dev PostgreSQL. |
+| `POSTGRES_DB` | `warticket` | Compose | Nama database PostgreSQL. |
+| `DATABASE_URL` | `postgres://warticket:warticket@localhost:5436/warticket?sslmode=disable` | Ya | DSN koneksi PostgreSQL untuk aplikasi & `migrate`. |
+| `DB_MAX_CONNS` / `DB_MIN_CONNS` | `10` / `2` | Default `10`/`2` | Ukuran pool `pgxpool`. |
+| `DB_MAX_CONN_LIFETIME` | `30m` | Default `30m` | Umur maksimum koneksi pool. |
+| `DB_PING_TIMEOUT` | `3s` | Default `3s` | Timeout ping PostgreSQL saat startup. |
+| `REDIS_PORT` | `6382` | Compose override | Port host Redis (default `6382` menghindari bentrok `6379` lokal; port container tetap `6379`). |
+| `REDIS_URL` | `redis://localhost:6382/0` | Ya | URL koneksi Redis untuk aplikasi. |
+| `REDIS_PING_TIMEOUT` | `2s` | Default `2s` | Timeout ping Redis saat startup. |
+| `READINESS_TIMEOUT` | `1s` | Default `1s` | Timeout probe `/readyz` ke PostgreSQL dan Redis. |
+| `AMQP_URL` | `amqp://guest:guest@localhost:5672/` | Ya | Placeholder RabbitMQ (divalidasi saat startup, belum dihubungkan di W0). |
+| `JWT_SECRET` | `dev-only-change-me-in-production` | Ya | Secret placeholder dev (ganti di non-dev; jangan commit secret asli). |
+| `RESERVATION_TTL` | `10m` | Default `10m` | Durasi hold reservasi (dipakai mulai W1–2). |
+
+---
+
+## Menjalankan Proyek Secara Lokal
+
+Dari clone bersih, jalankan berurutan:
+
+```sh
+# 1. Nyalakan PostgreSQL & Redis (tunggu status healthy)
+make compose-up
+
+# 2. Verifikasi kesiapan container
+make db-ready
+
+# 3. Jalankan migrasi database awal dan cek versinya
+make migrate-up
+make migrate-status
+
+# 4. Jalankan HTTP API server
+make run
+```
+
+Verifikasi endpoint:
+
+```sh
+# Liveness
+curl -i http://localhost:8082/healthz
+# -> HTTP/1.1 200 OK {"status":"ok"}
+
+# Readiness (cek PostgreSQL & Redis dalam 1s)
+curl -i http://localhost:8082/readyz
+# -> HTTP/1.1 200 OK {"status":"ready"}
+```
+
+Uji degradasi readiness (contoh mematikan Redis):
+
+```sh
+docker compose --env-file .env.example -f deploy/docker-compose.dev.yml stop redis
+curl -i http://localhost:8082/readyz
+# -> HTTP/1.1 503 Service Unavailable {"status":"unavailable"}
+
+docker compose --env-file .env.example -f deploy/docker-compose.dev.yml start redis
+```
+
+Endpoint dev-only untuk uji graceful shutdown (`APP_ENV=dev` saja):
+- `GET /debug/slow` menunda respons 5 detik sebelum mengembalikan `200 OK {"status":"completed"}`.
+- Ketika `APP_ENV=prod` atau `APP_ENV=staging`, route `/debug/slow` tidak didaftarkan (`404 Not Found`).
+
+---
+
+## Perintah Makefile
+
+Jalankan `make` atau `make help` untuk melihat daftar target lengkap:
+
+| Target | Fungsi |
+|---|---|
+| `make compose-up` | Menyalakan container dev Postgres & Redis dan menunggu hingga `healthy` |
+| `make compose-down` | Menghentikan container dev (named volume `postgres_data` tetap tersimpan) |
+| `make compose-logs` | Melihat log container dev |
+| `make db-ready` | Cek `pg_isready` dan `redis-cli ping` di dalam container |
+| `make migrate-up` | Menjalankan semua migrasi `up` |
+| `make migrate-down` | Rollback 1 migrasi terakhir (`down 1`) |
+| `make migrate-status` | Menampilkan versi migrasi saat ini |
+| `make migrate-new name=...` | Membuat pasangan file migrasi `up` & `down` baru |
+| `make psql` / `make redis-cli` | Membuka shell interaktif PostgreSQL / Redis di container |
+| `make run` | Menjalankan `cmd/api` dengan memuat `.env` / `.env.example` |
+| `make build` | Build binary ke `bin/` |
+| `make test` | Menjalankan unit test dengan `-race -cover` |
+| `make test-integration` | Menjalankan integration test (`-tags=integration`, butuh Compose aktif) |
+| `make lint` | Menjalankan `golangci-lint` (`v1.64.8`) |
+| `make fmt` | Menjalankan `gofmt` dan `goimports` (`v0.54.0`) |
+| `make tidy` | Menjalankan `go mod tidy` |
+
+Untuk menghapus volume data PostgreSQL secara eksplisit:
+
+```sh
+docker compose --env-file .env.example -f deploy/docker-compose.dev.yml down -v
+```
+
+---
+
+## Testing, Linting & Git Hooks
+
+```sh
+make lint               # golangci-lint v1.64.8
+make test               # unit test dengan race detector
+make test-integration   # integration test ke Postgres & Redis (pastikan make compose-up & make migrate-up)
+make build              # kompilasi bin/api(.exe)
+```
+
+Pre-commit hook di `.githooks/pre-commit` berjalan otomatis saat `git commit` (setelah `git config core.hooksPath .githooks`), memblokir file Go yang belum terformat `gofmt`/`goimports`, dan menjalankan `make lint`.
+
+---
+
+## Troubleshooting
+
+- **Bentrok port lokal (`5432`, `6379`, `8080`):** `.env.example` menggunakan port dev default `POSTGRES_PORT=5436`, `REDIS_PORT=6382`, dan `HTTP_PORT=8082`. Jika ingin port lain, cukup buat `.env` atau override di environment (`REDIS_PORT=6390 make compose-up`) tanpa mengedit `deploy/docker-compose.dev.yml`. Jangan lupa sesuaikan `DATABASE_URL` / `REDIS_URL` jika mengubah `POSTGRES_PORT` / `REDIS_PORT`.
+- **`go: -race requires cgo` di Windows:** Pastikan `gcc` tersedia (misalnya MSYS2 UCRT64 di `C:\msys64\ucrt64\bin\gcc.exe`) dan jalankan lewat `make test` yang otomatis menyetel `CGO_ENABLED=1`.
+- **Line ending di Windows (`core.autocrlf=true`):** Repo memakai `.gitattributes` (`* text=auto eol=lf`) dan `.editorconfig` (`end_of_line = lf`) agar `Makefile`, `.githooks/pre-commit`, dan file Go tetap menggunakan `LF` di Windows maupun Linux.
+
+---
+
+## Workflow Pengembangan & Roadmap
+
+- **Alur issue:** 1 issue Linear = 1 branch dari `main` memakai nama branch Linear (`rizqsyafriano/riz-...`) → commit kecil berformat Conventional Commits (`type(scope): imperative summary`) → PR menggunakan `.github/pull_request_template.md` → squash merge ke `main` → hapus branch.
+- **Roadmap Milestone:**
+  - **W0 · Setup & fondasi** *(Selesai)* — Repo, tooling, config, slog, graceful shutdown, Compose dev, migrasi awal, README, ADR-001.
+  - **W1–2 · Katalog & reservasi** — Skema DB, katalog API, JWT auth, stok atomik Redis Lua, hold TTL, Testcontainers.
+  - **W3 · Checkout idempotent & pembayaran** — Idempotency-Key, transaksi order, payment simulator, webhook HMAC.
+  - **W4 · Queue, outbox, retry & DLQ** — RabbitMQ, outbox relay, worker e-tiket & rekap.
+  - **W5 · Waiting room, rate limit & load test** — Waiting room, token bucket, k6 load test 5.000 VU.
+  - **W6 · Docker, CI/CD & dokumentasi** — Multi-stage Dockerfile, GitHub Actions CI, OpenAPI/Swagger, rilis v1.0.0.
