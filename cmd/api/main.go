@@ -10,6 +10,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/go-chi/chi/v5"
+
+	"github.com/rizzsv/warticket-flashsale/internal/catalog"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/httpserver"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
@@ -67,7 +70,14 @@ func run() error {
 		)
 	}
 
-	router := httpserver.NewRouter(cfg, log, readiness)
+	catalogRepo := catalog.NewPostgresRepository(pgPool)
+	catalogCache := catalog.NewRedisEventCache(redisClient)
+	catalogSvc := catalog.NewService(catalogRepo, pgPool, catalogCache, nil, log)
+	catalogHandler := catalog.NewHandler(catalogSvc, log)
+
+	router := httpserver.NewRouter(cfg, log, readiness, func(r chi.Router) {
+		catalogHandler.RegisterRoutes(r)
+	})
 	srv := httpserver.NewServer(cfg.HTTPAddr(), router)
 
 	if err := httpserver.Run(ctx, srv, log, cfg.ShutdownTimeout); err != nil {
