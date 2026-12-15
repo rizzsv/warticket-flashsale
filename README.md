@@ -2,6 +2,7 @@
 
 [![Go Version](https://img.shields.io/badge/Go-1.26.2-00ADD8?logo=go)](https://go.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![Coverage](https://img.shields.io/badge/domain%20coverage-reservation%2075.6%25%20%7C%20auth%2075.5%25%20%7C%20catalog%2070.5%25-brightgreen)
 ![CI](https://img.shields.io/badge/CI-planned%20in%20W6-lightgrey)
 
 Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ribuan pengguna yang memperebutkan stok terbatas secara bersamaan. Sistem dirancang untuk mencegah **overselling** (stok terjual melebihi kuota), mencegah **double charge** saat terjadi retry atau duplikasi pembayaran, dan memastikan **tidak ada event transaksi yang hilang** saat proses gagal.
@@ -247,8 +248,9 @@ Jalankan `make` atau `make help` untuk melihat daftar target lengkap:
 | `make psql` / `make redis-cli` | Membuka shell interaktif PostgreSQL / Redis di container |
 | `make run` | Menjalankan `cmd/api` dengan memuat `.env` / `.env.example` |
 | `make build` | Build binary ke `bin/` |
-| `make test` | Menjalankan unit test dengan `-race -cover` |
-| `make test-integration` | Menjalankan integration test (`-tags=integration`, butuh Compose aktif) |
+| `make test` | Menjalankan unit test dengan `-race -coverprofile=coverage.out` |
+| `make cover` | Menampilkan ringkasan coverage per fungsi dan menghasilkan `coverage.html` |
+| `make test-integration` | Menjalankan integration test (`-tags=integration`) |
 | `make lint` | Menjalankan `golangci-lint` (`v1.64.8`) |
 | `make fmt` | Menjalankan `gofmt` dan `goimports` (`v0.54.0`) |
 | `make tidy` | Menjalankan `go mod tidy` |

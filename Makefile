@@ -32,7 +32,7 @@ while IFS= read -r line || [ -n "$$line" ]; do \
 done < "$(ENV_FILE)"
 endef
 
-.PHONY: help run run-worker build test test-integration lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
+.PHONY: help run run-worker build test cover test-integration lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
 
 help: ## Show available Make targets
 	@sh -c 'awk '\''BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?## / { printf "  %-18s %s\n", $$1, $$2 }'\'' $(MAKEFILE_LIST)'
@@ -47,8 +47,12 @@ build: ## Build project binaries into bin/
 	go build -o bin/api$(BIN_EXT) ./cmd/api
 	@if [ -f cmd/worker/main.go ]; then go build -o bin/worker$(BIN_EXT) ./cmd/worker; fi
 
-test: ## Run unit tests with race detector and coverage
-	$(RACE_ENV) go test -race -cover ./...
+test: ## Run unit tests with race detector and write coverage.out
+	$(RACE_ENV) go test -race -coverprofile=coverage.out ./...
+
+cover: test ## Print coverage summary per function and generate coverage.html
+	go tool cover -func=coverage.out
+	go tool cover -html=coverage.out -o coverage.html
 
 test-integration: ## Run integration tests (requires integration build tag)
 	@$(LOAD_ENV); $(RACE_ENV) go test -race -tags=integration -cover ./...
