@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16.16-alpine
+    container_name: warticket-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-warticket}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-warticket}
+      POSTGRES_DB: ${POSTGRES_DB:-warticket}
+    ports:
+      - "${POSTGRES_PORT:-5436}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-warticket} -d $${POSTGRES_DB:-warticket}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - warticket_dev
+
+  redis:
+    image: redis:7.4.12-alpine
+    container_name: warticket-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6382}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    networks:
+      - warticket_dev
+
+volumes:
+  postgres_data:
+
+networks:
+  warticket_dev:
+    driver: bridge

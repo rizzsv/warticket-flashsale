@@ -19,16 +19,22 @@ var validLogFormats = []string{"", "json", "text"}
 
 // Config holds the 12-factor application configuration loaded from environment variables.
 type Config struct {
-	AppEnv          string        `env:"APP_ENV,required,notEmpty"`
-	HTTPPort        int           `env:"HTTP_PORT,required,notEmpty"`
-	DatabaseURL     string        `env:"DATABASE_URL,required,notEmpty"`
-	RedisURL        string        `env:"REDIS_URL,required,notEmpty"`
-	AMQPURL         string        `env:"AMQP_URL,required,notEmpty"`
-	JWTSecret       string        `env:"JWT_SECRET,required,notEmpty"`
-	ReservationTTL  time.Duration `env:"RESERVATION_TTL" envDefault:"10m"`
-	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
-	LogLevel        string        `env:"LOG_LEVEL" envDefault:"info"`
-	LogFormat       string        `env:"LOG_FORMAT" envDefault:""`
+	AppEnv            string        `env:"APP_ENV,required,notEmpty"`
+	HTTPPort          int           `env:"HTTP_PORT,required,notEmpty"`
+	DatabaseURL       string        `env:"DATABASE_URL,required,notEmpty"`
+	RedisURL          string        `env:"REDIS_URL,required,notEmpty"`
+	AMQPURL           string        `env:"AMQP_URL,required,notEmpty"`
+	JWTSecret         string        `env:"JWT_SECRET,required,notEmpty"`
+	ReservationTTL    time.Duration `env:"RESERVATION_TTL" envDefault:"10m"`
+	ShutdownTimeout   time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
+	LogLevel          string        `env:"LOG_LEVEL" envDefault:"info"`
+	LogFormat         string        `env:"LOG_FORMAT" envDefault:""`
+	DBMaxConns        int32         `env:"DB_MAX_CONNS" envDefault:"10"`
+	DBMinConns        int32         `env:"DB_MIN_CONNS" envDefault:"2"`
+	DBMaxConnLifetime time.Duration `env:"DB_MAX_CONN_LIFETIME" envDefault:"30m"`
+	DBPingTimeout     time.Duration `env:"DB_PING_TIMEOUT" envDefault:"3s"`
+	RedisPingTimeout  time.Duration `env:"REDIS_PING_TIMEOUT" envDefault:"2s"`
+	ReadinessTimeout  time.Duration `env:"READINESS_TIMEOUT" envDefault:"1s"`
 }
 
 // Load parses configuration from the OS environment and validates all values.
@@ -79,6 +85,24 @@ func (c Config) validate() error {
 	}
 	if !slices.Contains(validLogFormats, c.LogFormat) {
 		errs = append(errs, fmt.Errorf("LOG_FORMAT must be one of [json text] when set, got %q", c.LogFormat))
+	}
+	if c.DBMaxConns < 1 {
+		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= 1, got %d", c.DBMaxConns))
+	}
+	if c.DBMinConns < 0 || c.DBMinConns > c.DBMaxConns {
+		errs = append(errs, fmt.Errorf("DB_MIN_CONNS must be between 0 and DB_MAX_CONNS (%d), got %d", c.DBMaxConns, c.DBMinConns))
+	}
+	if c.DBMaxConnLifetime <= 0 {
+		errs = append(errs, fmt.Errorf("DB_MAX_CONN_LIFETIME must be positive, got %s", c.DBMaxConnLifetime))
+	}
+	if c.DBPingTimeout <= 0 {
+		errs = append(errs, fmt.Errorf("DB_PING_TIMEOUT must be positive, got %s", c.DBPingTimeout))
+	}
+	if c.RedisPingTimeout <= 0 {
+		errs = append(errs, fmt.Errorf("REDIS_PING_TIMEOUT must be positive, got %s", c.RedisPingTimeout))
+	}
+	if c.ReadinessTimeout <= 0 {
+		errs = append(errs, fmt.Errorf("READINESS_TIMEOUT must be positive, got %s", c.ReadinessTimeout))
 	}
 
 	return errors.Join(errs...)

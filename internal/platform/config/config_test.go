@@ -47,6 +47,12 @@ func TestParse(t *testing.T) {
 				if cfg.EffectiveLogFormat() != "text" {
 					t.Errorf("expected EffectiveLogFormat text for dev, got %q", cfg.EffectiveLogFormat())
 				}
+				if cfg.DBMaxConns != 10 || cfg.DBMinConns != 2 {
+					t.Errorf("expected DB pool defaults 10/2, got %d/%d", cfg.DBMaxConns, cfg.DBMinConns)
+				}
+				if cfg.ReadinessTimeout != time.Second {
+					t.Errorf("expected ReadinessTimeout 1s, got %s", cfg.ReadinessTimeout)
+				}
 			},
 		},
 		{

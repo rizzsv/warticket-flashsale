@@ -5,8 +5,9 @@ GOLANGCI_LINT_VERSION := v1.64.8
 GOIMPORTS_VERSION     := v0.54.0
 MIGRATE_VERSION       := dev
 
-GO_MODULE := github.com/rizzsv/warticket-flashsale
+GO_MODULE    := github.com/rizzsv/warticket-flashsale
 COMPOSE_FILE := deploy/docker-compose.dev.yml
+ENV_FILE     := $(if $(wildcard .env),.env,.env.example)
 
 ifeq ($(OS),Windows_NT)
 	SHELL := sh.exe
@@ -18,13 +19,25 @@ else
 	RACE_ENV :=
 endif
 
-.PHONY: help run run-worker build test test-integration lint fmt tidy compose-up compose-down migrate-up migrate-down migrate-new
+# Load unset environment variables from ENV_FILE without overwriting caller overrides.
+define LOAD_ENV
+while IFS= read -r line || [ -n "$$line" ]; do \
+	line=$${line%$$'\r'}; \
+	case "$$line" in ""|\#*) continue ;; esac; \
+	key=$${line%%=*}; \
+	val=$${line#*=}; \
+	eval "cur=\"\$${$$key:-}\""; \
+	if [ -z "$$cur" ]; then export "$$key=$$val"; fi; \
+done < "$(ENV_FILE)"
+endef
+
+.PHONY: help run run-worker build test test-integration lint fmt tidy compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new psql redis-cli
 
 help: ## Show available Make targets
 	@sh -c 'awk '\''BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?## / { printf "  %-18s %s\n", $$1, $$2 }'\'' $(MAKEFILE_LIST)'
 
-run: ## Run the HTTP API server locally
-	go run ./cmd/api
+run: ## Run the HTTP API server locally (loads .env or .env.example)
+	@$(LOAD_ENV); go run ./cmd/api
 
 run-worker: ## Run the background queue worker locally
 	go run ./cmd/worker
@@ -37,7 +50,7 @@ test: ## Run unit tests with race detector and coverage
 	$(RACE_ENV) go test -race -cover ./...
 
 test-integration: ## Run integration tests (requires integration build tag)
-	$(RACE_ENV) go test -race -tags=integration -cover ./...
+	@$(LOAD_ENV); $(RACE_ENV) go test -race -tags=integration -cover ./...
 
 lint: ## Run golangci-lint (pinned v1.64.8)
 	golangci-lint run ./...
@@ -49,20 +62,42 @@ fmt: ## Format Go files with gofmt and goimports (v0.54.0)
 tidy: ## Clean up go.mod and go.sum
 	go mod tidy
 
-compose-up: ## Start local dev Postgres and Redis containers
-	docker compose -f $(COMPOSE_FILE) up -d
+compose-up: ## Start local dev Postgres and Redis containers and wait until healthy
+	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) up -d --wait
 
-compose-down: ## Stop local dev containers
-	docker compose -f $(COMPOSE_FILE) down
+compose-down: ## Stop local dev containers (preserves persistent volumes)
+	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) down
 
-migrate-up: ## Apply all pending up migrations (requires DATABASE_URL)
-	@if [ -z "$(DATABASE_URL)" ]; then echo "DATABASE_URL is required" && exit 1; fi
-	migrate -path migrations -database "$(DATABASE_URL)" up
+compose-logs: ## Tail logs from local dev containers
+	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) logs -f
 
-migrate-down: ## Roll back the latest migration (requires DATABASE_URL)
-	@if [ -z "$(DATABASE_URL)" ]; then echo "DATABASE_URL is required" && exit 1; fi
-	migrate -path migrations -database "$(DATABASE_URL)" down 1
+db-ready: ## Check Postgres and Redis container readiness
+	@$(LOAD_ENV); \
+	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) exec -T postgres pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" && \
+	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) exec -T redis redis-cli ping
+
+migrate-up: ## Apply all pending up migrations
+	@$(LOAD_ENV); \
+	test -n "$$DATABASE_URL" || (echo "DATABASE_URL is required" && exit 1); \
+	migrate -path migrations -database "$$DATABASE_URL" up
+
+migrate-down: ## Roll back the latest migration
+	@$(LOAD_ENV); \
+	test -n "$$DATABASE_URL" || (echo "DATABASE_URL is required" && exit 1); \
+	migrate -path migrations -database "$$DATABASE_URL" down 1
+
+migrate-status: ## Print current migration version
+	@$(LOAD_ENV); \
+	test -n "$$DATABASE_URL" || (echo "DATABASE_URL is required" && exit 1); \
+	migrate -path migrations -database "$$DATABASE_URL" version
 
 migrate-new: ## Create a new SQL migration pair (usage: make migrate-new name=init)
 	@if [ -z "$(name)" ]; then echo "name is required, e.g. make migrate-new name=init" && exit 1; fi
 	migrate create -ext sql -dir migrations -seq $(name)
+
+psql: ## Open an interactive psql shell in the dev Postgres container
+	@$(LOAD_ENV); \
+	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) exec postgres psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+
+redis-cli: ## Open an interactive redis-cli shell in the dev Redis container
+	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) exec redis redis-cli
