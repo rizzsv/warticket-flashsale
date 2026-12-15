@@ -38,6 +38,7 @@ func (f *fakeSweeperTx) Rollback(_ context.Context) error {
 }
 
 type fakeSweeperBeginner struct {
+	mu        sync.Mutex
 	beginErr  error
 	commitErr error
 	lastTx    *fakeSweeperTx
@@ -48,7 +49,9 @@ func (b *fakeSweeperBeginner) BeginTx(_ context.Context, _ pgx.TxOptions) (pgx.T
 		return nil, b.beginErr
 	}
 	tx := &fakeSweeperTx{commitErr: b.commitErr}
+	b.mu.Lock()
 	b.lastTx = tx
+	b.mu.Unlock()
 	return tx, nil
 }
 
