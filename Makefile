@@ -3,6 +3,7 @@
 # Pinned tool versions (update together with README and CI)
 GOLANGCI_LINT_VERSION := v1.64.8
 GOIMPORTS_VERSION     := v0.54.0
+SQLC_VERSION          := v1.31.1
 MIGRATE_VERSION       := dev
 
 GO_MODULE    := github.com/rizzsv/warticket-flashsale
@@ -31,7 +32,7 @@ while IFS= read -r line || [ -n "$$line" ]; do \
 done < "$(ENV_FILE)"
 endef
 
-.PHONY: help run run-worker build test test-integration lint fmt tidy compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
+.PHONY: help run run-worker build test test-integration lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
 
 help: ## Show available Make targets
 	@sh -c 'awk '\''BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?## / { printf "  %-18s %s\n", $$1, $$2 }'\'' $(MAKEFILE_LIST)'
@@ -61,6 +62,9 @@ fmt: ## Format Go files with gofmt and goimports (v0.54.0)
 
 tidy: ## Clean up go.mod and go.sum
 	go mod tidy
+
+sqlc: ## Generate type-safe SQL code using sqlc (v1.31.1)
+	sqlc generate
 
 compose-up: ## Start local dev Postgres and Redis containers and wait until healthy
 	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) up -d --wait
