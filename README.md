@@ -7,7 +7,7 @@
 
 Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ribuan pengguna yang memperebutkan stok terbatas secara bersamaan. Sistem dirancang untuk mencegah **overselling** (stok terjual melebihi kuota), mencegah **double charge** saat terjadi retry atau duplikasi pembayaran, dan memastikan **tidak ada event transaksi yang hilang** saat proses gagal.
 
-> **Status saat ini — Phase W0 (Setup & Fondasi):** Repository ini baru berisi fondasi infrastruktur, konfigurasi, structured logging, graceful shutdown, konektivitas PostgreSQL & Redis, migrasi versi, serta quality tooling. Fitur bisnis (katalog, reservasi, checkout, outbox/queue, waiting room) belum diimplementasikan dan dijadwalkan pada milestone W1–W6.
+> **Status saat ini — Phase W1–2 (Katalog & Reservasi) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). Fitur checkout/payment (W3), RabbitMQ/outbox relay (W4), waiting room/load test (W5), dan CI/CD (W6) belum diimplementasikan.
 
 ---
 
@@ -248,9 +248,12 @@ Jalankan `make` atau `make help` untuk melihat daftar target lengkap:
 | `make psql` / `make redis-cli` | Membuka shell interaktif PostgreSQL / Redis di container |
 | `make run` | Menjalankan `cmd/api` dengan memuat `.env` / `.env.example` |
 | `make build` | Build binary ke `bin/` |
-| `make test` | Menjalankan unit test dengan `-race -coverprofile=coverage.out` |
+| `make test` | Menjalankan unit test (`-race -coverprofile=coverage.out`, cepat, tanpa Docker) |
 | `make cover` | Menampilkan ringkasan coverage per fungsi dan menghasilkan `coverage.html` |
-| `make test-integration` | Menjalankan integration test (`-tags=integration`) |
+| `make test-integration` | Menjalankan integration test Testcontainers (`-tags=integration`, otomatis nyalakan Postgres & Redis, hanya butuh Docker) |
+| `make run-worker` | Menjalankan `cmd/worker` (sweeper reservasi expired) dengan memuat `.env` / `.env.example` |
+| `make sqlc` | Generate kode SQL type-safe via `sqlc` (`v1.31.1`) |
+| `make seed` | Seed data dev (2 event + 1 admin + 3 user, idempoten) |
 | `make lint` | Menjalankan `golangci-lint` (`v1.64.8`) |
 | `make fmt` | Menjalankan `gofmt` dan `goimports` (`v0.54.0`) |
 | `make tidy` | Menjalankan `go mod tidy` |
@@ -267,10 +270,20 @@ docker compose --env-file .env.example -f deploy/docker-compose.dev.yml down -v
 
 ```sh
 make lint               # golangci-lint v1.64.8
-make test               # unit test dengan race detector
-make test-integration   # integration test ke Postgres & Redis (pastikan make compose-up & make migrate-up)
-make build              # kompilasi bin/api(.exe)
+make test               # unit test dengan race detector & coverage.out (tanpa Docker)
+make cover              # ringkasan coverage per fungsi + coverage.html
+make test-integration   # integration test Testcontainers (Postgres 16.16 + Redis 7.4.12, hanya butuh Docker)
+make build              # kompilasi bin/api(.exe) & bin/worker(.exe)
 ```
+
+### Perbedaan `make test` vs `make test-integration`
+
+| Aspek | `make test` (Unit Test) | `make test-integration` (Integration Test) |
+|---|---|---|
+| Build tag | Default (tanpa tag) | `-tags=integration` |
+| Dependensi eksternal | Tidak butuh Docker, Postgres, atau Redis (memakai mock / in-memory store) | Hanya butuh Docker daemon aktif (tidak perlu `make compose-up` manual) |
+| Infrastruktur | In-memory | Testcontainers otomatis menyalakan `postgres:16.16-alpine` (dengan migrasi `golang-migrate`) & `redis:7.4.12-alpine` sekali per package, lalu membersihkan container saat selesai |
+| Cakupan uji | Logika domain, validasi, state machine, HTTP handler, 100 vs 10 concurrency race (`internal/reservation` 75.6%, `internal/auth` 75.5%, `internal/catalog` 70.5%) | Constraint DB `CHECK (sold <= quota)`, `WithTx` commit/rollback, Redis Lua 1.000 goroutine vs 100 stok, alur end-to-end auth → katalog → reservasi, dan 2 instance sweeper paralel pada 200 reservasi expired |
 
 Pre-commit hook di `.githooks/pre-commit` berjalan otomatis saat `git commit` (setelah `git config core.hooksPath .githooks`), memblokir file Go yang belum terformat `gofmt`/`goimports`, dan menjalankan `make lint`.
 
@@ -289,7 +302,7 @@ Pre-commit hook di `.githooks/pre-commit` berjalan otomatis saat `git commit` (s
 - **Alur issue:** 1 issue Linear = 1 branch dari `main` memakai nama branch Linear (`rizqsyafriano/riz-...`) → commit kecil berformat Conventional Commits (`type(scope): imperative summary`) → PR menggunakan `.github/pull_request_template.md` → squash merge ke `main` → hapus branch.
 - **Roadmap Milestone:**
   - **W0 · Setup & fondasi** *(Selesai)* — Repo, tooling, config, slog, graceful shutdown, Compose dev, migrasi awal, README, ADR-001.
-  - **W1–2 · Katalog & reservasi** — Skema DB, katalog API, JWT auth, stok atomik Redis Lua, hold TTL, Testcontainers.
+  - **W1–2 · Katalog & reservasi** *(Selesai)* — Skema DB (`docs/database-schema.md`), repository `pgx`+`sqlc`+`WithTx`, katalog API, JWT auth, desain reservasi (`docs/design/reservation-flow.md`, `docs/adr/002-stok-atomik-di-redis.md`), stok atomik Redis Lua, API reservasi 10m hold, sweeper `cmd/worker`, unit test ≥ 70% (`-race`), Testcontainers integration suite.
   - **W3 · Checkout idempotent & pembayaran** — Idempotency-Key, transaksi order, payment simulator, webhook HMAC.
   - **W4 · Queue, outbox, retry & DLQ** — RabbitMQ, outbox relay, worker e-tiket & rekap.
   - **W5 · Waiting room, rate limit & load test** — Waiting room, token bucket, k6 load test 5.000 VU.

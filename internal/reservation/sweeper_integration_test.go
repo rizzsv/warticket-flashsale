@@ -18,46 +18,40 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/rizzsv/warticket-flashsale/internal/catalog"
-	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
-	platformredis "github.com/rizzsv/warticket-flashsale/internal/platform/redis"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
+	"github.com/rizzsv/warticket-flashsale/internal/testutil"
 )
+
+var testResvStack *testutil.Stack
+
+func TestMain(m *testing.M) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	stack, err := testutil.StartStack(ctx)
+	cancel()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "start reservation testcontainers stack: %v\n", err)
+		os.Exit(1)
+	}
+	testResvStack = stack
+
+	code := m.Run()
+
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if closeErr := testResvStack.Close(closeCtx); closeErr != nil {
+		fmt.Fprintf(os.Stderr, "close reservation testcontainers stack: %v\n", closeErr)
+	}
+	closeCancel()
+	os.Exit(code)
+}
 
 func openIntegrationDeps(t *testing.T) (*pgxpool.Pool, *goredis.Client) {
 	t.Helper()
-
-	dbURL := os.Getenv("DATABASE_URL")
-	redisURL := os.Getenv("REDIS_URL")
-	if dbURL == "" || redisURL == "" {
-		t.Skip("DATABASE_URL and REDIS_URL are required for sweeper integration tests")
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-
-	pool, err := postgres.New(ctx, postgres.Config{
-		URL:             dbURL,
-		MaxConns:        10,
-		MinConns:        1,
-		MaxConnLifetime: 5 * time.Minute,
-		PingTimeout:     3 * time.Second,
-	})
-	if err != nil {
-		t.Fatalf("connect postgres: %v", err)
+	if err := testResvStack.Reset(ctx); err != nil {
+		t.Fatalf("reset reservation testcontainers stack: %v", err)
 	}
-	t.Cleanup(pool.Close)
-
-	rdb, err := platformredis.New(ctx, redisURL, 2*time.Second)
-	if err != nil {
-		t.Fatalf("connect redis: %v", err)
-	}
-	t.Cleanup(func() {
-		if closeErr := rdb.Close(); closeErr != nil {
-			t.Errorf("close redis: %v", closeErr)
-		}
-	})
-
-	return pool, rdb
+	return testResvStack.Postgres.Pool, testResvStack.Redis.Client
 }
 
 func TestIntegrationSweeperTTL5sExpiresAndRestoresStock(t *testing.T) {

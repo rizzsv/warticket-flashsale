@@ -54,8 +54,8 @@ cover: test ## Print coverage summary per function and generate coverage.html
 	go tool cover -func=coverage.out
 	go tool cover -html=coverage.out -o coverage.html
 
-test-integration: ## Run integration tests (requires integration build tag)
-	@$(LOAD_ENV); $(RACE_ENV) go test -race -tags=integration -cover ./...
+test-integration: ## Run Testcontainers integration tests (requires Docker only)
+	$(RACE_ENV) go test -race -tags=integration -cover ./...
 
 lint: ## Run golangci-lint (pinned v1.64.8)
 	golangci-lint run ./...

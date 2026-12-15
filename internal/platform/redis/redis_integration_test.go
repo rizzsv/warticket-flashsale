@@ -4,21 +4,41 @@ package redis
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/rizzsv/warticket-flashsale/internal/testutil"
 )
 
-func TestIntegrationRedisClient(t *testing.T) {
-	redisURL := os.Getenv("REDIS_URL")
-	if redisURL == "" {
-		t.Fatal("REDIS_URL must be set for integration tests")
-	}
+var testRedis *testutil.RedisEnv
 
+func TestMain(m *testing.M) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	env, err := testutil.StartRedis(ctx)
+	cancel()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "start redis testcontainer: %v\n", err)
+		os.Exit(1)
+	}
+	testRedis = env
+
+	code := m.Run()
+
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if closeErr := testRedis.Close(closeCtx); closeErr != nil {
+		fmt.Fprintf(os.Stderr, "close redis testcontainer: %v\n", closeErr)
+	}
+	closeCancel()
+	os.Exit(code)
+}
+
+func TestIntegrationRedisClient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	client, err := New(ctx, redisURL, 2*time.Second)
+	client, err := New(ctx, testRedis.URL, 2*time.Second)
 	if err != nil {
 		t.Fatalf("connect redis: %v", err)
 	}
