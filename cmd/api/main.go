@@ -25,6 +25,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/webhooksig"
+	"github.com/rizzsv/warticket-flashsale/internal/reconcile"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
 )
@@ -98,15 +99,11 @@ func run() error {
 	catalogRepo := catalog.NewPostgresRepository(pgPool)
 	stockStore := stock.NewRedisStore(redisClient)
 
-	publishedCats, err := catalogRepo.ListAllPublishedCategories(ctx)
-	if err != nil {
-		return fmt.Errorf("load published categories for warmup: %w", err)
-	}
-	seeds := make([]stock.CategorySeed, 0, len(publishedCats))
-	for _, c := range publishedCats {
-		seeds = append(seeds, stock.CategorySeed{ID: c.ID, Quota: c.Quota, Sold: c.Sold})
-	}
-	if err := stock.WarmUpAll(ctx, stockStore, seeds, log); err != nil {
+	// Startup warm-up (W3-05 step 5): missing keys are restored to quota − sold − HELD − PENDING_PAYMENT, not
+	// quota − sold (conflict C8), and differences are reported. Nothing is corrected automatically.
+	resvLocker := reservation.NewRedisLocker(redisClient)
+	reconciler := reconcile.NewService(reconcile.NewPostgresRepository(pgPool), pgPool, stockStore, resvLocker, log)
+	if _, err := reconciler.ReconcileAll(ctx, reconcile.ModeReport, reconcile.SourceStartup); err != nil {
 		return fmt.Errorf("warmup redis stock: %w", err)
 	}
 
@@ -115,8 +112,8 @@ func run() error {
 	catalogHandler := catalog.NewHandler(catalogSvc, log)
 
 	resvRepo := reservation.NewPostgresRepository(pgPool)
-	resvLocker := reservation.NewRedisLocker(redisClient)
-	resvSvc := reservation.NewService(resvRepo, catalogRepo, stockStore, resvLocker, cfg.ReservationTTL, log)
+	resvSvc := reservation.NewService(resvRepo, catalogRepo, stockStore, resvLocker, cfg.ReservationTTL, log,
+		reservation.WithExpectedStock(reconciler.ExpectedAvailable))
 	resvHandler := reservation.NewHandler(resvSvc, log)
 
 	idemStore, err := idempotency.NewPostgresStore(pgPool, cfg.IdempotencyTTL, cfg.IdempotencyLockTimeout)
@@ -146,6 +143,7 @@ func run() error {
 	router := httpserver.NewRouter(cfg, log, readiness, func(r chi.Router) {
 		authHandler.RegisterRoutes(r)
 		catalogHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
+		reconcile.NewHandler(reconciler, log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
 		resvHandler.RegisterRoutes(r, requireAuth)
 		orderHandler.RegisterRoutes(r, requireAuth, idem.Handler)
 		webhookHandler.RegisterRoutes(r)

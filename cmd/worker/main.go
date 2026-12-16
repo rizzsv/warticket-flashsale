@@ -1,5 +1,5 @@
 // Package main provides the background worker entrypoint: expired reservation sweeping, expired
-// PENDING_PAYMENT order sweeping, and idempotency key cleanup.
+// PENDING_PAYMENT order sweeping, idempotency key cleanup, and Redis stock reconciliation.
 package main
 
 import (
@@ -18,6 +18,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
+	"github.com/rizzsv/warticket-flashsale/internal/reconcile"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
 )
@@ -92,8 +93,15 @@ func run() error {
 		log,
 	)
 
+	// W3-05 step 5: at startup and every RECONCILE_INTERVAL (default 1m), report mode only.
+	reconciler := reconcile.NewService(reconcile.NewPostgresRepository(pgPool), pgPool, stockStore, resvLocker, log)
+
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		reconciler.Run(ctx, cfg.ReconcileInterval, reconcile.ModeReport)
+	}()
 	go func() {
 		defer wg.Done()
 		idempotency.RunCleanup(ctx, idemStore, cfg.IdempotencyCleanupInterval, log)

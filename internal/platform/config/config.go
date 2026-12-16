@@ -51,6 +51,9 @@ type Config struct {
 	// PaymentWebhookSecret verifies payment webhooks (W3-04). Only the API needs it, so it is not required here;
 	// the API refuses to start when it is shorter than 32 bytes (webhooksig.NewSigner). Never logged.
 	PaymentWebhookSecret string `env:"PAYMENT_WEBHOOK_SECRET"`
+
+	// ReconcileInterval is how often the worker reconciles Redis stock with PostgreSQL (W3-05).
+	ReconcileInterval time.Duration `env:"RECONCILE_INTERVAL" envDefault:"1m"`
 }
 
 // Load parses configuration from the OS environment and validates all values.
@@ -107,6 +110,9 @@ func (c Config) validate() error {
 	}
 	if c.IdempotencyCleanupInterval <= 0 {
 		errs = append(errs, fmt.Errorf("IDEMPOTENCY_CLEANUP_INTERVAL must be positive, got %s", c.IdempotencyCleanupInterval))
+	}
+	if c.ReconcileInterval <= 0 {
+		errs = append(errs, fmt.Errorf("RECONCILE_INTERVAL must be positive, got %s", c.ReconcileInterval))
 	}
 	if c.OrderPaymentTTL <= 0 {
 		errs = append(errs, fmt.Errorf("ORDER_PAYMENT_TTL must be positive, got %s", c.OrderPaymentTTL))

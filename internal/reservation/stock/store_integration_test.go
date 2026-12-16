@@ -165,3 +165,70 @@ func TestIntegrationAtomicReserve1000GoroutinesVs100Stock(t *testing.T) {
 		t.Fatalf("expected stock 95 (100 - 10 + 5), got %d (err=%v)", finalRem, err)
 	}
 }
+
+// Adjust is relative: reservations that land between a reconciler's read and the correction are kept.
+func TestIntegrationAdjustIsRelativeAndClamped(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store := NewRedisStore(testRedisEnv.Client)
+	catID := uuid.New()
+	t.Cleanup(func() {
+		if err := testRedisEnv.Client.Del(context.Background(), Key(catID)).Err(); err != nil {
+			t.Logf("cleanup stock key: %v", err)
+		}
+	})
+
+	if _, err := store.Adjust(ctx, catID, 5, 100); !errors.Is(err, ErrStockNotInitialized) {
+		t.Fatalf("missing key: %v", err)
+	}
+	if created, err := store.WarmUp(ctx, catID, 50); err != nil || !created {
+		t.Fatalf("warm up: %v %v", created, err)
+	}
+
+	// The reconciler observed 50 and wants 40 (delta -10); meanwhile 30 single-ticket reservations run.
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	var reserved atomic.Int32
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, err := store.Reserve(ctx, catID, 1); err == nil {
+				reserved.Add(1)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		if _, err := store.Adjust(ctx, catID, -10, 100); err != nil {
+			t.Errorf("adjust: %v", err)
+		}
+	}()
+	close(start)
+	wg.Wait()
+	if got, _, err := store.GetRemaining(ctx, catID); err != nil || got != 50-10-reserved.Load() {
+		t.Fatalf("remaining = %d (err %v), want %d: a concurrent reservation was overwritten", got, err, 50-10-reserved.Load())
+	}
+
+	for _, c := range []struct {
+		delta, quota, want int32
+	}{
+		{-1000, 100, 0},   // never negative
+		{+1000, 100, 100}, // never above quota
+		{+7, 100, 100},
+		{-30, 100, 70},
+	} {
+		got, err := store.Adjust(ctx, catID, c.delta, c.quota)
+		if err != nil || got != c.want {
+			t.Fatalf("adjust %+d: got %d err %v, want %d", c.delta, got, err, c.want)
+		}
+	}
+	for _, bad := range [][2]int32{{0, 100}, {5, 0}, {5, -1}} {
+		if _, err := store.Adjust(ctx, catID, bad[0], bad[1]); !errors.Is(err, ErrInvalidQuantity) {
+			t.Fatalf("adjust(%d, %d): %v, want ErrInvalidQuantity", bad[0], bad[1], err)
+		}
+	}
+}

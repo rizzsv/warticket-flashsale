@@ -49,6 +49,22 @@ type Service struct {
 	lockTTL    time.Duration
 	nowFn      func() time.Time
 	log        *slog.Logger
+	// expectedStock computes the value a missing Redis stock key must be warmed up to.
+	expectedStock ExpectedStockFunc
+}
+
+// ExpectedStockFunc returns the stock a category's Redis key must hold: quota − sold − HELD − PENDING_PAYMENT
+// (reconcile.Service.ExpectedAvailable, W3-05).
+type ExpectedStockFunc func(ctx context.Context, categoryID uuid.UUID) (int32, error)
+
+// Option configures a Service.
+type Option func(*Service)
+
+// WithExpectedStock makes the lazy warm-up use the same expected-stock formula as reconciliation (conflict C8).
+// Without it the warm-up falls back to quota − sold, which overstates stock while reservations or unpaid
+// orders hold units; production wiring always sets it.
+func WithExpectedStock(f ExpectedStockFunc) Option {
+	return func(s *Service) { s.expectedStock = f }
 }
 
 // NewService constructs a reservation Service.
@@ -59,6 +75,7 @@ func NewService(
 	locker Locker,
 	holdTTL time.Duration,
 	log *slog.Logger,
+	opts ...Option,
 ) *Service {
 	if holdTTL <= 0 {
 		holdTTL = 10 * time.Minute
@@ -66,7 +83,7 @@ func NewService(
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{
+	svc := &Service{
 		repo:       repo,
 		catalog:    catalogLookup,
 		stockStore: stockStore,
@@ -76,6 +93,10 @@ func NewService(
 		nowFn:      time.Now,
 		log:        log,
 	}
+	for _, opt := range opts {
+		opt(svc)
+	}
+	return svc
 }
 
 // Reserve atomically holds qty tickets of categoryID for userID for holdTTL duration.
@@ -241,6 +262,13 @@ func (s *Service) reserveStockWithLazyWarmUp(ctx context.Context, cat catalog.Ti
 	_, err := s.stockStore.Reserve(ctx, cat.ID, qty)
 	if errors.Is(err, stock.ErrStockNotInitialized) {
 		avail := max(cat.Quota-cat.Sold, 0)
+		if s.expectedStock != nil {
+			expected, expErr := s.expectedStock(ctx, cat.ID)
+			if expErr != nil {
+				return fmt.Errorf("lazy warmup expected stock: %w", expErr)
+			}
+			avail = expected
+		}
 		if _, warmErr := s.stockStore.WarmUp(ctx, cat.ID, avail); warmErr != nil {
 			return fmt.Errorf("lazy warmup stock: %w", warmErr)
 		}

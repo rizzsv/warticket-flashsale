@@ -1,5 +1,5 @@
 // Package stock provides atomic Redis Lua stock reservation, quota-capped release,
-// idempotent release, and startup warm-up.
+// idempotent release, warm-up (SET NX) and relative correction for reconciliation.
 //
 // Why Lua scripts instead of WATCH/MULTI/EXEC:
 // Under flash-sale contention (1,000+ concurrent requests targeting a single ticket
@@ -13,7 +13,6 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"strconv"
 	"time"
@@ -49,10 +48,14 @@ var releaseLua string
 //go:embed scripts/release_once.lua
 var releaseOnceLua string
 
+//go:embed scripts/adjust.lua
+var adjustLua string
+
 var (
 	reserveScript     = goredis.NewScript(reserveLua)
 	releaseScript     = goredis.NewScript(releaseLua)
 	releaseOnceScript = goredis.NewScript(releaseOnceLua)
+	adjustScript      = goredis.NewScript(adjustLua)
 )
 
 // Store defines atomic ticket stock operations.
@@ -168,29 +171,27 @@ func (s *RedisStore) GetRemaining(ctx context.Context, categoryID uuid.UUID) (in
 	return int32(parsed), true, nil
 }
 
-// CategorySeed carries the minimum fields needed to warm up Redis stock from PostgreSQL.
-type CategorySeed struct {
-	ID    uuid.UUID
-	Quota int32
-	Sold  int32
-}
-
-// WarmUpAll initializes Redis stock keys (SET NX) for every category in seeds.
-func WarmUpAll(ctx context.Context, store Store, seeds []CategorySeed, log *slog.Logger) error {
-	for _, cat := range seeds {
-		avail := max(cat.Quota-cat.Sold, 0)
-		created, err := store.WarmUp(ctx, cat.ID, avail)
-		if err != nil {
-			return err
-		}
-		if created && log != nil {
-			log.Info("warmed up redis stock",
-				slog.String("category_id", cat.ID.String()),
-				slog.Int("available", int(avail)),
-			)
-		}
+// Adjust atomically adds delta (non-zero, either sign) to stock:{category_id}, clamped to [0, quota], and returns
+// the new value. It is relative on purpose: a reservation or release that lands between the caller's read and
+// this call is kept instead of overwritten (reconciliation, W3-05). A missing key is ErrStockNotInitialized.
+func (s *RedisStore) Adjust(ctx context.Context, categoryID uuid.UUID, delta, quota int32) (int32, error) {
+	if delta == 0 || quota <= 0 {
+		return 0, ErrInvalidQuantity
 	}
-	return nil
+	res, err := adjustScript.Run(ctx, s.client, []string{Key(categoryID)}, delta, quota).Int64()
+	if err != nil {
+		return 0, fmt.Errorf("adjust stock %s: %w", categoryID, err)
+	}
+	switch res {
+	case codeNotInitialized:
+		return 0, ErrStockNotInitialized
+	case codeInvalidArgs:
+		return 0, ErrInvalidQuantity
+	}
+	if res < 0 || res > math.MaxInt32 {
+		return 0, fmt.Errorf("unexpected adjust result %d", res)
+	}
+	return int32(res), nil
 }
 
 func mapReserveResult(res int64) (int32, error) {

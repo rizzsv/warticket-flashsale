@@ -305,6 +305,52 @@ func TestReservationServiceEdgeCasesTableDriven(t *testing.T) {
 		}
 	})
 
+	// Conflict C8: with reconciliation wired in, the warm-up uses quota − sold − HELD − PENDING_PAYMENT.
+	t.Run("lazy warmup uses the expected stock when configured", func(t *testing.T) {
+		evID, catID := uuid.New(), uuid.New()
+		cat := catalog.TicketCategory{ID: catID, EventID: evID, Quota: 15, Sold: 5, PriceIDR: 100000}
+		ev := catalog.Event{ID: evID, Status: "PUBLISHED", SaleStartsAt: fixedNow.Add(-time.Hour), SaleEndsAt: fixedNow.Add(time.Hour)}
+
+		var asked uuid.UUID
+		expected := func(_ context.Context, id uuid.UUID) (int32, error) {
+			asked = id
+			return 4, nil // 15 − 5 sold − 6 held/pending elsewhere
+		}
+		store := newMemoryStockStore()
+		svc := NewService(newMemoryResvRepo(nowFn), newStubCatalog(ev, cat), store, newMemoryLocker(), time.Minute,
+			discardResvLogger(), WithExpectedStock(expected))
+		svc.nowFn = nowFn
+
+		if _, err := svc.Reserve(context.Background(), uuid.New(), catID, 3); err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		rem, ok, err := store.GetRemaining(context.Background(), catID)
+		if asked != catID || err != nil || !ok || rem != 1 {
+			t.Fatalf("remaining = %d (ok=%v err=%v asked=%s), want 4-3 = 1", rem, ok, err, asked)
+		}
+		if _, err := svc.Reserve(context.Background(), uuid.New(), catID, 2); !errors.Is(err, ErrSoldOut) {
+			t.Fatalf("quota − sold would allow this; expected stock must not: %v", err)
+		}
+	})
+
+	t.Run("lazy warmup expected stock error bubbles up", func(t *testing.T) {
+		evID, catID := uuid.New(), uuid.New()
+		cat := catalog.TicketCategory{ID: catID, EventID: evID, Quota: 10}
+		ev := catalog.Event{ID: evID, Status: "PUBLISHED", SaleStartsAt: fixedNow.Add(-time.Hour), SaleEndsAt: fixedNow.Add(time.Hour)}
+		store := newMemoryStockStore()
+		svc := NewService(newMemoryResvRepo(nowFn), newStubCatalog(ev, cat), store, newMemoryLocker(), time.Minute,
+			discardResvLogger(), WithExpectedStock(func(context.Context, uuid.UUID) (int32, error) {
+				return 0, errors.New("db down")
+			}))
+		svc.nowFn = nowFn
+		if _, err := svc.Reserve(context.Background(), uuid.New(), catID, 1); err == nil {
+			t.Fatal("expected error")
+		}
+		if _, ok, err := store.GetRemaining(context.Background(), catID); err != nil || ok {
+			t.Fatalf("no key may be written when the expected stock is unknown (ok=%v err=%v)", ok, err)
+		}
+	})
+
 	t.Run("lazy warmup error bubbles up", func(t *testing.T) {
 		evID, catID := uuid.New(), uuid.New()
 		cat := catalog.TicketCategory{ID: catID, EventID: evID, Quota: 10}
