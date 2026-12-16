@@ -85,3 +85,25 @@ func (l *RedisLocker) DeleteReservationTTLKey(ctx context.Context, reservationID
 	}
 	return nil
 }
+
+// ReservationsInFlight reports whether any user currently holds the reservation lock for eventID. Reserve holds
+// that lock from before it decrements Redis until after the HELD row is committed, so no lock means no
+// reservation of the event is between those two steps. Used by stock reconciliation (W3-05) before it raises a
+// counter. It scans the keyspace with SCAN, so it is meant for admin paths, not the hot path.
+func (l *RedisLocker) ReservationsInFlight(ctx context.Context, eventID uuid.UUID) (bool, error) {
+	pattern := "lock:resv:*:" + eventID.String()
+	var cursor uint64
+	for {
+		keys, next, err := l.client.Scan(ctx, cursor, pattern, 500).Result()
+		if err != nil {
+			return false, fmt.Errorf("scan reservation locks: %w", err)
+		}
+		if len(keys) > 0 {
+			return true, nil
+		}
+		if next == 0 {
+			return false, nil
+		}
+		cursor = next
+	}
+}

@@ -38,6 +38,9 @@ func TestParse(t *testing.T) {
 				if cfg.ReservationTTL != 10*time.Minute {
 					t.Errorf("expected ReservationTTL 10m, got %s", cfg.ReservationTTL)
 				}
+				if cfg.ReconcileInterval != time.Minute {
+					t.Errorf("expected ReconcileInterval 1m (W3-05: missing key restored within a minute), got %s", cfg.ReconcileInterval)
+				}
 				if cfg.SweeperInterval != 5*time.Second {
 					t.Errorf("expected SweeperInterval 5s, got %s", cfg.SweeperInterval)
 				}
@@ -222,6 +225,14 @@ func TestParse(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "SWEEPER_INTERVAL",
+		},
+		{
+			name: "invalid RECONCILE_INTERVAL non-positive",
+			mutate: func(m map[string]string) {
+				m["RECONCILE_INTERVAL"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "RECONCILE_INTERVAL",
 		},
 		{
 			name: "invalid SWEEPER_BATCH_SIZE less than 1",
