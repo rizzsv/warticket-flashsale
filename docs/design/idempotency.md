@@ -2,8 +2,8 @@
 
 Dokumen ini menjelaskan pola `Idempotency-Key` yang diimplementasikan di
 [`internal/platform/idempotency`](../../internal/platform/idempotency) (issue `RIZ-21`, W3-01).
-Middleware ini dipasang pada route yang menimbulkan efek (checkout di `RIZ-22`); route yang belum
-dibungkus tidak terpengaruh.
+Middleware ini dipasang pada route yang menimbulkan efek: saat ini `POST /v1/checkout` (`RIZ-22`,
+dirangkai setelah `RequireAuth` di `cmd/api`). Route yang belum dibungkus tidak terpengaruh.
 
 ## Tujuan
 

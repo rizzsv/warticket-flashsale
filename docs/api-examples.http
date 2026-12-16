@@ -66,3 +66,26 @@ Authorization: Bearer <USER_JWT>
 ### Cancel Reservation (Owner only; releases stock back to Redis)
 DELETE http://localhost:8082/v1/reservations/<RESERVATION_ID>
 Authorization: Bearer <USER_JWT>
+
+### Checkout (W3-02): HELD reservation -> PENDING_PAYMENT order + payment intent
+# Idempotency-Key is required (UUID). Same key + same body replays the stored response
+# (Idempotent-Replayed: true). Responses: 201 created, 404 not found / not yours,
+# 409 ORDER_ALREADY_EXISTS (another key), 410 RESERVATION_EXPIRED,
+# 502 PAYMENT_GATEWAY_UNAVAILABLE (order kept; retry with the SAME key to resume).
+POST http://localhost:8082/v1/checkout
+Authorization: Bearer <USER_JWT>
+Content-Type: application/json
+Idempotency-Key: 6f1c2f9e-3a52-4f8e-9a4f-1b2c3d4e5f60
+
+{
+  "reservation_id": "<RESERVATION_ID>"
+}
+
+# -> 201 Created
+# {
+#   "order_id": "<ORDER_ID>",
+#   "status": "PENDING_PAYMENT",
+#   "amount": 1500000,
+#   "payment_ref": "<PAYMENT_REF>",
+#   "pay_before": "2026-12-16T10:15:00Z"
+# }

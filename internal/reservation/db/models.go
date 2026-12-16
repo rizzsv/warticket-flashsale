@@ -46,6 +46,8 @@ type Order struct {
 	Version       int32
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	PayBefore     time.Time
+	CheckoutKey   pgtype.Text
 }
 
 type OrderItem struct {

@@ -47,6 +47,12 @@ func TestParse(t *testing.T) {
 				if cfg.IdempotencyTTL != 24*time.Hour || cfg.IdempotencyLockTimeout != time.Minute || cfg.IdempotencyCleanupInterval != time.Hour {
 					t.Errorf("unexpected idempotency defaults: %s/%s/%s", cfg.IdempotencyTTL, cfg.IdempotencyLockTimeout, cfg.IdempotencyCleanupInterval)
 				}
+				if cfg.OrderPaymentTTL != 15*time.Minute || cfg.PaymentTimeout != 5*time.Second {
+					t.Errorf("unexpected checkout defaults: ttl=%s timeout=%s", cfg.OrderPaymentTTL, cfg.PaymentTimeout)
+				}
+				if cfg.PaymentBaseURL != "http://localhost:8090" || cfg.PaymentCallbackURL != "http://localhost:8082/v1/webhooks/payment" {
+					t.Errorf("unexpected payment url defaults: %q %q", cfg.PaymentBaseURL, cfg.PaymentCallbackURL)
+				}
 				if cfg.ShutdownTimeout != 15*time.Second {
 					t.Errorf("expected ShutdownTimeout 15s, got %s", cfg.ShutdownTimeout)
 				}
@@ -176,6 +182,38 @@ func TestParse(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "IDEMPOTENCY_CLEANUP_INTERVAL",
+		},
+		{
+			name: "invalid ORDER_PAYMENT_TTL non-positive",
+			mutate: func(m map[string]string) {
+				m["ORDER_PAYMENT_TTL"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "ORDER_PAYMENT_TTL",
+		},
+		{
+			name: "invalid PAYMENT_TIMEOUT non-positive",
+			mutate: func(m map[string]string) {
+				m["PAYMENT_TIMEOUT"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "PAYMENT_TIMEOUT",
+		},
+		{
+			name: "invalid PAYMENT_BASE_URL not absolute",
+			mutate: func(m map[string]string) {
+				m["PAYMENT_BASE_URL"] = "localhost:8090"
+			},
+			wantErr:     true,
+			errContains: "PAYMENT_BASE_URL",
+		},
+		{
+			name: "invalid PAYMENT_CALLBACK_URL scheme",
+			mutate: func(m map[string]string) {
+				m["PAYMENT_CALLBACK_URL"] = "ftp://api/v1/webhooks/payment"
+			},
+			wantErr:     true,
+			errContains: "PAYMENT_CALLBACK_URL",
 		},
 		{
 			name: "invalid SWEEPER_INTERVAL non-positive",

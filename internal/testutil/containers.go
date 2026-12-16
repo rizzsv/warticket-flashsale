@@ -239,21 +239,31 @@ func (s *Stack) Close(ctx context.Context) error {
 	return errors.Join(s.Postgres.Close(ctx), s.Redis.Close(ctx))
 }
 
-func runMigrations(postgresDSN string) error {
+// NewMigrator returns a golang-migrate instance bound to postgresDSN and the repository's migrations/
+// directory, for tests that step migrations up and down. The caller must Close it.
+func NewMigrator(postgresDSN string) (*migrate.Migrate, error) {
 	migrationsDir, err := locateMigrationsDir()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	srcDriver, err := iofs.New(os.DirFS(migrationsDir), ".")
 	if err != nil {
-		return fmt.Errorf("init iofs migration source: %w", err)
+		return nil, fmt.Errorf("init iofs migration source: %w", err)
 	}
 
 	migrateURL := strings.Replace(postgresDSN, "postgres://", "pgx5://", 1)
 	m, err := migrate.NewWithSourceInstance("iofs", srcDriver, migrateURL)
 	if err != nil {
-		return fmt.Errorf("create migrate instance: %w", err)
+		return nil, fmt.Errorf("create migrate instance: %w", err)
+	}
+	return m, nil
+}
+
+func runMigrations(postgresDSN string) error {
+	m, err := NewMigrator(postgresDSN)
+	if err != nil {
+		return err
 	}
 	upErr := m.Up()
 	if errors.Is(upErr, migrate.ErrNoChange) {

@@ -7,7 +7,7 @@
 
 Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ribuan pengguna yang memperebutkan stok terbatas secara bersamaan. Sistem dirancang untuk mencegah **overselling** (stok terjual melebihi kuota), mencegah **double charge** saat terjadi retry atau duplikasi pembayaran, dan memastikan **tidak ada event transaksi yang hilang** saat proses gagal.
 
-> **Status saat ini — Phase W1–2 (Katalog & Reservasi) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). Fitur checkout/payment (W3), RabbitMQ/outbox relay (W4), waiting room/load test (W5), dan CI/CD (W6) belum diimplementasikan.
+> **Status saat ini — Phase W1–2 (Katalog & Reservasi) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). **W3 (berjalan):** middleware `Idempotency-Key` (`RIZ-21`) dan `POST /v1/checkout` transaksional (`RIZ-22`: reservasi `HELD` → order `PENDING_PAYMENT` dalam satu transaksi, payment intent diminta setelah commit, order kedaluwarsa dikembalikan stoknya oleh worker). Payment simulator, webhook HMAC, dan rekonsiliasi stok (sisa W3), RabbitMQ/outbox relay (W4), waiting room/load test (W5), dan CI/CD (W6) belum diimplementasikan.
 
 ---
 
@@ -98,7 +98,8 @@ flowchart LR
 │       └── 001-monolith-modular-dan-stack.md
 ├── internal/
 │   ├── catalog/                # Domain katalog (placeholder doc.go, W1)
-│   ├── order/                  # Domain order (placeholder doc.go, W3)
+│   ├── order/                  # Checkout transaksional, order expiry sweeper (W3)
+│   │   └── payment/            # Client HTTP payment gateway (timeout, tanpa DefaultClient)
 │   ├── reservation/            # Domain reservasi (placeholder doc.go, W1-2)
 │   └── platform/               # Adapter shared infra
 │       ├── config/             # Parsing & validasi env
@@ -181,6 +182,12 @@ Daftar variabel di `.env.example`:
 | `AMQP_URL` | `amqp://guest:guest@localhost:5672/` | Ya | Placeholder RabbitMQ (divalidasi saat startup, belum dihubungkan di W0). |
 | `JWT_SECRET` | `dev-only-change-me-in-production` | Ya | Secret placeholder dev (ganti di non-dev; jangan commit secret asli). |
 | `RESERVATION_TTL` | `10m` | Default `10m` | Durasi hold reservasi (dipakai mulai W1–2). |
+| `SWEEPER_INTERVAL` / `SWEEPER_BATCH_SIZE` | `5s` / `100` | Default `5s`/`100` | Interval & batch sweeper reservasi dan sweeper order kedaluwarsa di `cmd/worker`. |
+| `IDEMPOTENCY_TTL` / `IDEMPOTENCY_LOCK_TIMEOUT` / `IDEMPOTENCY_CLEANUP_INTERVAL` | `24h` / `60s` / `1h` | Default | Masa berlaku key, batas `IN_PROGRESS` stale, frekuensi cleanup (`docs/design/idempotency.md`). |
+| `ORDER_PAYMENT_TTL` | `15m` | Default `15m` | Batas bayar order `PENDING_PAYMENT` (`pay_before`); lewat batas → `EXPIRED`, stok kembali. |
+| `PAYMENT_BASE_URL` | `http://localhost:8090` | Default | Base URL payment gateway (payment simulator `W3-03`). |
+| `PAYMENT_CALLBACK_URL` | `http://localhost:8082/v1/webhooks/payment` | Default | URL webhook yang dikirim ke gateway saat membuat payment intent. |
+| `PAYMENT_TIMEOUT` | `5s` | Default `5s` | Timeout total tiap panggilan ke gateway (checkout tidak menunggu selamanya). |
 
 ---
 
@@ -303,7 +310,7 @@ Pre-commit hook di `.githooks/pre-commit` berjalan otomatis saat `git commit` (s
 - **Roadmap Milestone:**
   - **W0 · Setup & fondasi** *(Selesai)* — Repo, tooling, config, slog, graceful shutdown, Compose dev, migrasi awal, README, ADR-001.
   - **W1–2 · Katalog & reservasi** *(Selesai)* — Skema DB (`docs/database-schema.md`), repository `pgx`+`sqlc`+`WithTx`, katalog API, JWT auth, desain reservasi (`docs/design/reservation-flow.md`, `docs/adr/002-stok-atomik-di-redis.md`), stok atomik Redis Lua, API reservasi 10m hold, sweeper `cmd/worker`, unit test ≥ 70% (`-race`), Testcontainers integration suite.
-  - **W3 · Checkout idempotent & pembayaran** — Idempotency-Key, transaksi order, payment simulator, webhook HMAC.
+  - **W3 · Checkout idempotent & pembayaran** *(Berjalan)* — Idempotency-Key (`docs/design/idempotency.md`) dan checkout transaksional `POST /v1/checkout` selesai; payment simulator, webhook HMAC, rekonsiliasi stok, dan e2e menyusul. Jejak requirement: `docs/engineering/W3-REQUIREMENTS-MATRIX.md`.
   - **W4 · Queue, outbox, retry & DLQ** — RabbitMQ, outbox relay, worker e-tiket & rekap.
   - **W5 · Waiting room, rate limit & load test** — Waiting room, token bucket, k6 load test 5.000 VU.
   - **W6 · Docker, CI/CD & dokumentasi** — Multi-stage Dockerfile, GitHub Actions CI, OpenAPI/Swagger, rilis v1.0.0.

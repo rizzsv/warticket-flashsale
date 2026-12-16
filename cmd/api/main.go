@@ -6,16 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/rizzsv/warticket-flashsale/internal/auth"
 	"github.com/rizzsv/warticket-flashsale/internal/catalog"
+	"github.com/rizzsv/warticket-flashsale/internal/order"
+	"github.com/rizzsv/warticket-flashsale/internal/order/payment"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/httpserver"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/idempotency"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
@@ -108,11 +113,32 @@ func run() error {
 	resvSvc := reservation.NewService(resvRepo, catalogRepo, stockStore, resvLocker, cfg.ReservationTTL, log)
 	resvHandler := reservation.NewHandler(resvSvc, log)
 
+	idemStore, err := idempotency.NewPostgresStore(pgPool, cfg.IdempotencyTTL, cfg.IdempotencyLockTimeout)
+	if err != nil {
+		return err
+	}
+	idem := idempotency.New(idemStore, func(r *http.Request) (uuid.UUID, bool) {
+		identity, ok := auth.UserFromContext(r.Context())
+		return identity.UserID, ok
+	}, log)
+
+	paymentClient, err := payment.NewHTTPClient(cfg.PaymentBaseURL, cfg.PaymentTimeout)
+	if err != nil {
+		return err
+	}
+	orderRepo := order.NewPostgresRepository(pgPool)
+	checkoutSvc := order.NewCheckoutService(orderRepo, pgPool, paymentClient, order.CheckoutConfig{
+		PaymentTTL:  cfg.OrderPaymentTTL,
+		CallbackURL: cfg.PaymentCallbackURL,
+	}, log)
+	orderHandler := order.NewHandler(checkoutSvc, log)
+
 	requireAuth := auth.RequireAuth(tokenMgr, log)
 	router := httpserver.NewRouter(cfg, log, readiness, func(r chi.Router) {
 		authHandler.RegisterRoutes(r)
 		catalogHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
 		resvHandler.RegisterRoutes(r, requireAuth)
+		orderHandler.RegisterRoutes(r, requireAuth, idem.Handler)
 	})
 	srv := httpserver.NewServer(cfg.HTTPAddr(), router)
 

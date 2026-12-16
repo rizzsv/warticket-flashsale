@@ -58,6 +58,8 @@ erDiagram
         text status
         text payment_ref UK
         int version
+        timestamptz pay_before
+        text checkout_key
         timestamptz created_at
         timestamptz updated_at
     }
@@ -123,3 +125,5 @@ erDiagram
    - `idx_idempotency_keys_created_at (created_at)`: mendukung penghapusan key idempotency yang melewati TTL 24 jam (migrasi `000003`).
 7. **State idempotency di database (`idempotency_keys`, migrasi `000003`):**
    Primary key `(user_id, key)` menjadi satu-satunya penjamin atomisitas klaim key; kolom `status` (`IN_PROGRESS`/`COMPLETED`), `lock_token` (kepemilikan), dan `locked_at` (deteksi stale) mendukung pemulihan setelah proses mati, sedangkan `response_body BYTEA` menyimpan respons byte-identik untuk replay. Detail pola ada di [design/idempotency.md](design/idempotency.md).
+8. **Checkout & batas bayar (`orders.pay_before`, `orders.checkout_key`, migrasi `000004`):**
+   `pay_before` adalah batas bayar order `PENDING_PAYMENT` (default `created_at + 15 menit`, `ORDER_PAYMENT_TTL`); setelah lewat, worker mengubah order menjadi `EXPIRED` dan mengembalikan stok ke Redis tepat sekali. `checkout_key` menyimpan `Idempotency-Key` request checkout yang membuat order, sehingga retry dengan key yang sama dapat melanjutkan order yang payment intent-nya gagal dibuat, sementara key berbeda selalu ditolak `409`. Partial index `idx_orders_pending_pay_before ON orders (pay_before) WHERE status = 'PENDING_PAYMENT'` mendukung query sweeper order `FOR UPDATE SKIP LOCKED`. Rollback `000004` hanya menghapus kedua kolom dan index; baris order tetap ada.
