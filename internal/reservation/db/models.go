@@ -91,6 +91,21 @@ type Reservation struct {
 	UpdatedAt  time.Time
 }
 
+type StockDiscrepancy struct {
+	ID             uuid.UUID
+	CategoryID     uuid.UUID
+	Expected       int32
+	Actual         pgtype.Int4
+	Applied        pgtype.Int4
+	Quota          int32
+	Sold           int32
+	Held           int32
+	PendingPayment int32
+	Action         string
+	Source         string
+	DetectedAt     time.Time
+}
+
 type TicketCategory struct {
 	ID        uuid.UUID
 	EventID   uuid.UUID

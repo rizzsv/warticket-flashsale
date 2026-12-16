@@ -17,7 +17,8 @@ import (
 // TestIntegrationMigrationsRollBackAndReapply runs on its own fresh PostgreSQL container (the shared stack is
 // left untouched). It steps every migration down to version 0 and back up, checks that 000004 keeps existing
 // orders on rollback and backfills pay_before on re-apply, and that 000005 refuses to roll back over an order
-// that still needs a refund decision (PAID_AFTER_EXPIRY) without changing anything.
+// that still needs a refund decision (PAID_AFTER_EXPIRY) without changing anything, and that 000006 rolls back
+// and re-applies on its own.
 func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -43,8 +44,8 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	})
 
 	latest, dirty, err := m.Version()
-	if err != nil || dirty || latest < 5 {
-		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 5", latest, dirty, err)
+	if err != nil || dirty || latest < 6 {
+		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 6", latest, dirty, err)
 	}
 
 	columnExists := func(table, column string) bool {
@@ -96,6 +97,31 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 		return ok
 	}
 
+	// 000006: the reconciliation audit table rolls back on its own and comes back empty.
+	stepTo(6)
+	if _, err := pg.Pool.Exec(ctx, `INSERT INTO stock_discrepancies
+		(id, category_id, expected, actual, applied, quota, sold, held, pending_payment, action, source)
+		VALUES ($1, $2, 9, 12, NULL, 10, 0, 1, 0, 'REPORTED', 'worker')`, uuid.New(), catID); err != nil {
+		t.Fatalf("insert stock discrepancy: %v", err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `INSERT INTO stock_discrepancies
+		(id, category_id, expected, actual, applied, quota, sold, held, pending_payment, action, source)
+		VALUES ($1, $2, 9, 12, NULL, 10, 0, 1, 0, 'GUESSED', 'worker')`, uuid.New(), catID); err == nil {
+		t.Fatal("unknown action must violate chk_stock_discrepancies_action")
+	}
+	stepTo(5)
+	if tableExists("stock_discrepancies") {
+		t.Fatal("000006 down must drop stock_discrepancies")
+	}
+	var categories int
+	if err := pg.Pool.QueryRow(ctx, `SELECT count(*) FROM ticket_categories WHERE id = $1`, catID).Scan(&categories); err != nil || categories != 1 {
+		t.Fatalf("000006 down must keep categories: %d %v", categories, err)
+	}
+	stepTo(6)
+	if !tableExists("stock_discrepancies") {
+		t.Fatal("000006 re-apply must recreate stock_discrepancies")
+	}
+
 	// 000005: a late payment under the latest schema blocks rollback, and the failed rollback changes nothing.
 	stepTo(5)
 	if _, err := pg.Pool.Exec(ctx, `UPDATE orders SET status = 'PAID_AFTER_EXPIRY', paid_at = now() WHERE id = $1`, orderID); err != nil {
@@ -119,7 +145,7 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	if _, err := pg.Pool.Exec(ctx, `UPDATE orders SET status = 'EXPIRED' WHERE id = $1`, orderID); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Force(5); err != nil {
+	if err := m.Force(5); err != nil { // the refused 5→4 attempt left version 5 dirty
 		t.Fatal(err)
 	}
 	stepTo(4)
@@ -164,8 +190,8 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	}
 	stepTo(latest)
 	if !columnExists("orders", "pay_before") || !columnExists("orders", "checkout_key") ||
-		!columnExists("orders", "paid_at") || !tableExists("processed_webhooks") {
-		t.Fatal("latest schema must contain pay_before, checkout_key, paid_at and processed_webhooks")
+		!columnExists("orders", "paid_at") || !tableExists("processed_webhooks") || !tableExists("stock_discrepancies") {
+		t.Fatal("latest schema must contain pay_before, checkout_key, paid_at, processed_webhooks and stock_discrepancies")
 	}
 	if v, dirty, err := m.Version(); err != nil || dirty || v != latest {
 		t.Fatalf("final version=%d dirty=%v err=%v, want %d", v, dirty, err, latest)
