@@ -7,7 +7,7 @@
 
 Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ribuan pengguna yang memperebutkan stok terbatas secara bersamaan. Sistem dirancang untuk mencegah **overselling** (stok terjual melebihi kuota), mencegah **double charge** saat terjadi retry atau duplikasi pembayaran, dan memastikan **tidak ada event transaksi yang hilang** saat proses gagal.
 
-> **Status saat ini — Phase W3 (Checkout Idempotent & Pembayaran) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). **W3 (selesai):** middleware `Idempotency-Key` (`RIZ-21`) `POST /v1/checkout` transaksional (`RIZ-22`: reservasi `HELD` → order `PENDING_PAYMENT` dalam satu transaksi, payment intent diminta setelah commit, order kedaluwarsa dikembalikan stoknya oleh worker), payment gateway simulator `cmd/paysim` (`RIZ-23`: webhook bertanda tangan HMAC-SHA256, mode chaos, intent idempoten per `Idempotency-Key`), dan webhook pembayaran `POST /v1/webhooks/payment` (`RIZ-24`: verifikasi HMAC atas raw body, dedup `event_id`, `PAID` menaikkan `sold` tepat sekali, `FAILED` mengembalikan stok, pembayaran terlambat → `PAID_AFTER_EXPIRY`), dan rekonsiliasi stok Redis vs PostgreSQL (`RIZ-25`: job worker tiap 1 menit + saat startup, mode lapor ke `stock_discrepancies`, perbaikan lewat `POST /v1/admin/categories/{id}/reconcile?fix=true`), dan suite e2e checkout `make test-e2e` (`RIZ-26`: double submit, retry key sama, key beda, webhook dobel/gagal/telat/palsu, reservasi kedaluwarsa, flash sale dengan gateway chaos; invariant stok dicek di akhir setiap test). RabbitMQ/outbox relay (W4), waiting room/load test (W5), dan CI/CD (W6) belum diimplementasikan.
+> **Status saat ini — Phase W3 (Checkout Idempotent & Pembayaran) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). **W3 (selesai):** middleware `Idempotency-Key` (`RIZ-21`) `POST /v1/checkout` transaksional (`RIZ-22`: reservasi `HELD` → order `PENDING_PAYMENT` dalam satu transaksi, payment intent diminta setelah commit, order kedaluwarsa dikembalikan stoknya oleh worker), payment gateway simulator `cmd/paysim` (`RIZ-23`: webhook bertanda tangan HMAC-SHA256, mode chaos, intent idempoten per `Idempotency-Key`), dan webhook pembayaran `POST /v1/webhooks/payment` (`RIZ-24`: verifikasi HMAC atas raw body, dedup `event_id`, `PAID` menaikkan `sold` tepat sekali, `FAILED` mengembalikan stok, pembayaran terlambat → `PAID_AFTER_EXPIRY`), dan rekonsiliasi stok Redis vs PostgreSQL (`RIZ-25`: job worker tiap 1 menit + saat startup, mode lapor ke `stock_discrepancies`, perbaikan lewat `POST /v1/admin/categories/{id}/reconcile?fix=true`), dan suite e2e checkout `make test-e2e` (`RIZ-26`: double submit, retry key sama, key beda, webhook dobel/gagal/telat/palsu, reservasi kedaluwarsa, flash sale dengan gateway chaos; invariant stok dicek di akhir setiap test). **W4 (berjalan):** RabbitMQ dengan topologi `orders` → antrean `order.paid.*` + DLQ per antrean, klien `internal/platform/mq` (publisher confirms, manual ack, prefetch 20, reconnect otomatis) di API dan worker (`RIZ-27`, [ADR-003](docs/adr/003-rabbitmq-vs-kafka.md), [`docs/messaging.md`](docs/messaging.md)). Outbox relay dan consumer e-tiket/rekap (W4), waiting room/load test (W5), dan CI/CD (W6) belum diimplementasikan.
 
 ---
 
@@ -38,7 +38,8 @@ Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ri
 | Migration | `golang-migrate` CLI (`migrate` versi `dev`) | Implemented |
 | Linter & Formatter | `golangci-lint` `v1.64.8`, `gofmt`, `goimports` `v0.54.0` | Implemented |
 | Build & Dev Infra | GNU Make `4.4.1`, Docker Compose v2 | Implemented |
-| Queue / Load Test / CI | RabbitMQ, `sqlc`, Testcontainers, `k6`, GitHub Actions | Planned (W1–W6) |
+| Message broker | `rabbitmq:3.13.7-management-alpine` + `github.com/rabbitmq/amqp091-go` `v1.10.0` (ADR-003) | Implemented (W4) |
+| Load Test / CI | `k6`, GitHub Actions | Planned (W5–W6) |
 
 Lihat keputusan desain dan trade-off lengkap di [ADR-001: Arsitektur Monolith Modular dan Pemilihan Stack Awal](docs/adr/001-monolith-modular-dan-stack.md).
 
@@ -187,7 +188,9 @@ Daftar variabel di `.env.example`:
 | `REDIS_URL` | `redis://localhost:6382/0` | Ya | URL koneksi Redis untuk aplikasi. |
 | `REDIS_PING_TIMEOUT` | `2s` | Default `2s` | Timeout ping Redis saat startup. |
 | `READINESS_TIMEOUT` | `1s` | Default `1s` | Timeout probe `/readyz` ke PostgreSQL dan Redis. |
-| `AMQP_URL` | `amqp://guest:guest@localhost:5672/` | Ya | Placeholder RabbitMQ (divalidasi saat startup, belum dihubungkan di W0). |
+| `AMQP_URL` | `amqp://warticket:warticket@localhost:5672/` | Ya | Koneksi RabbitMQ API & worker (W4). Dihubungkan di latar belakang dengan reconnect otomatis; API tetap melayani saat broker mati. URL berisi kredensial dan tidak pernah dicatat di log. |
+| `RABBITMQ_USER` / `RABBITMQ_PASSWORD` | `warticket` / `warticket` | Default | User yang dibuat container RabbitMQ Compose (user `guest` bawaan hanya boleh dari localhost di dalam container). Harus cocok dengan `AMQP_URL`. |
+| `RABBITMQ_PORT` / `RABBITMQ_MANAGEMENT_PORT` | `5672` / `15672` | Default | Port host AMQP dan management UI (`http://localhost:15672`). |
 | `JWT_SECRET` | `dev-only-change-me-in-production` | Ya | Secret placeholder dev (ganti di non-dev; jangan commit secret asli). |
 | `RESERVATION_TTL` | `10m` | Default `10m` | Durasi hold reservasi (dipakai mulai W1–2). |
 | `RECONCILE_INTERVAL` | `1m` | Default `1m` | Interval rekonsiliasi stok Redis vs PostgreSQL di `cmd/worker` (juga dijalankan saat startup API dan worker). Key stok yang hilang kembali ≤ 1 interval; selisih hanya dilaporkan. Lihat ADR-002 §7. |
@@ -207,7 +210,7 @@ Daftar variabel di `.env.example`:
 Dari clone bersih, jalankan berurutan:
 
 ```sh
-# 1. Nyalakan PostgreSQL & Redis (tunggu status healthy)
+# 1. Nyalakan PostgreSQL, Redis, RabbitMQ & paysim (tunggu status healthy)
 make compose-up
 
 # 2. Verifikasi kesiapan container
@@ -302,8 +305,8 @@ Jalankan `make` atau `make help` untuk melihat daftar target lengkap:
 
 | Target | Fungsi |
 |---|---|
-| `make compose-up` | Menyalakan container dev Postgres, Redis & payment simulator dan menunggu hingga `healthy` |
-| `make compose-down` | Menghentikan container dev (named volume `postgres_data` tetap tersimpan) |
+| `make compose-up` | Menyalakan container dev Postgres, Redis, RabbitMQ & payment simulator dan menunggu hingga `healthy` |
+| `make compose-down` | Menghentikan container dev (named volume `postgres_data` dan `rabbitmq_data` tetap tersimpan) |
 | `make compose-logs` | Melihat log container dev |
 | `make db-ready` | Cek `pg_isready` dan `redis-cli ping` di dalam container |
 | `make migrate-up` | Menjalankan semua migrasi `up` |
@@ -313,10 +316,11 @@ Jalankan `make` atau `make help` untuk melihat daftar target lengkap:
 | `make psql` / `make redis-cli` | Membuka shell interaktif PostgreSQL / Redis di container |
 | `make run` | Menjalankan `cmd/api` dengan memuat `.env` / `.env.example` |
 | `make run-paysim` | Menjalankan payment simulator `cmd/paysim` lokal tanpa Docker |
+| `make mq-ping` | Menerbitkan satu pesan uji ke RabbitMQ (menunggu publisher confirm); worker mencatat `diagnostics ping consumed` dengan `message_id` yang sama |
 | `make build` | Build binary ke `bin/` |
 | `make test` | Menjalankan unit test (`-race -coverprofile=coverage.out`, cepat, tanpa Docker) |
 | `make cover` | Menampilkan ringkasan coverage per fungsi dan menghasilkan `coverage.html` |
-| `make test-integration` | Menjalankan integration test Testcontainers (`-tags=integration`, otomatis nyalakan Postgres & Redis, hanya butuh Docker) |
+| `make test-integration` | Menjalankan integration test Testcontainers (`-tags=integration`, otomatis nyalakan Postgres, Redis & RabbitMQ, hanya butuh Docker) |
 | `make test-e2e` | Menjalankan suite end-to-end checkout (`-tags=e2e`): API asli via `httptest`, payment simulator, worker, Postgres & Redis Testcontainers (hanya butuh Docker, < 1 menit) |
 | `make run-worker` | Menjalankan `cmd/worker` (sweeper reservasi expired) dengan memuat `.env` / `.env.example` |
 | `make sqlc` | Generate kode SQL type-safe via `sqlc` (`v1.31.1`) |
@@ -375,6 +379,7 @@ Pre-commit hook di `.githooks/pre-commit` berjalan otomatis saat `git commit` (s
 
 - **Bentrok port lokal (`5432`, `6379`, `8080`):** `.env.example` menggunakan port dev default `POSTGRES_PORT=5436`, `REDIS_PORT=6382`, dan `HTTP_PORT=8082`. Jika ingin port lain, cukup buat `.env` atau override di environment (`REDIS_PORT=6390 make compose-up`) tanpa mengedit `deploy/docker-compose.dev.yml`. Jangan lupa sesuaikan `DATABASE_URL` / `REDIS_URL` jika mengubah `POSTGRES_PORT` / `REDIS_PORT`.
 - **`go: -race requires cgo` di Windows:** Pastikan `gcc` tersedia (misalnya MSYS2 UCRT64 di `C:\msys64\ucrt64\bin\gcc.exe`) dan jalankan lewat `make test` yang otomatis menyetel `CGO_ENABLED=1`.
+- **RabbitMQ `ACCESS_REFUSED`:** user `guest` hanya bisa login dari localhost di dalam container. Pakai user dari `RABBITMQ_USER`/`RABBITMQ_PASSWORD` di `AMQP_URL`. User baru hanya dibuat saat volume `rabbitmq_data` masih kosong; setelah mengganti kredensial, ubah user lewat management UI atau `rabbitmqctl`.
 - **Line ending di Windows (`core.autocrlf=true`):** Repo memakai `.gitattributes` (`* text=auto eol=lf`) dan `.editorconfig` (`end_of_line = lf`) agar `Makefile`, `.githooks/pre-commit`, dan file Go tetap menggunakan `LF` di Windows maupun Linux.
 
 ---
@@ -386,6 +391,6 @@ Pre-commit hook di `.githooks/pre-commit` berjalan otomatis saat `git commit` (s
   - **W0 · Setup & fondasi** *(Selesai)* — Repo, tooling, config, slog, graceful shutdown, Compose dev, migrasi awal, README, ADR-001.
   - **W1–2 · Katalog & reservasi** *(Selesai)* — Skema DB (`docs/database-schema.md`), repository `pgx`+`sqlc`+`WithTx`, katalog API, JWT auth, desain reservasi (`docs/design/reservation-flow.md`, `docs/adr/002-stok-atomik-di-redis.md`), stok atomik Redis Lua, API reservasi 10m hold, sweeper `cmd/worker`, unit test ≥ 70% (`-race`), Testcontainers integration suite.
   - **W3 · Checkout idempotent & pembayaran** *(Selesai)* — Idempotency-Key (`docs/design/idempotency.md`) checkout transaksional `POST /v1/checkout`, payment simulator `cmd/paysim`, webhook pembayaran `POST /v1/webhooks/payment`, rekonsiliasi stok (ADR-002 §7), dan suite e2e `make test-e2e` selesai. Jejak requirement: `docs/engineering/W3-REQUIREMENTS-MATRIX.md`.
-  - **W4 · Queue, outbox, retry & DLQ** — RabbitMQ, outbox relay, worker e-tiket & rekap.
+  - **W4 · Queue, outbox, retry & DLQ** *(berjalan)* — RabbitMQ & topologi (`docs/messaging.md`, ADR-003) selesai; outbox relay, worker e-tiket & rekap, retry & DLQ menyusul. Jejak requirement: `docs/engineering/W4-REQUIREMENTS-MATRIX.md`.
   - **W5 · Waiting room, rate limit & load test** — Waiting room, token bucket, k6 load test 5.000 VU.
   - **W6 · Docker, CI/CD & dokumentasi** — Multi-stage Dockerfile, GitHub Actions CI, OpenAPI/Swagger, rilis v1.0.0.

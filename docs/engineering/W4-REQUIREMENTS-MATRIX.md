@@ -1,0 +1,79 @@
+# W4 Requirements Traceability Matrix — Queue, Outbox, Retry & DLQ
+
+Source of truth: Linear milestone **W4 · Queue, outbox, retry & DLQ** (project *War Tiket & Flash Sale (Go)*), read
+directly through the Linear integration on 2026-12-16: the description of each of the seven issues (goal, steps,
+acceptance criteria, testing, pitfalls, DoD), their relations, and the project document *"Aturan kerja & template
+issue"* (DoD standar). At audit time every issue was in Backlog with no comments, attachments, or sub-issues.
+
+Milestone goal (Linear): *"Selesai kalau worker dimatikan di tengah jalan lalu dinyalakan lagi, semua order tetap
+terproses tanpa dobel."*
+
+Delivery guarantee used throughout W4: **at-least-once delivery + idempotent consumers**. Nothing in W4 claims
+exactly-once delivery.
+
+Status legend: ✅ verified with test evidence · 🟡 implemented, evidence pending merge · ⬜ not started.
+
+## Audit (2026-12-16, before RIZ-27)
+
+Repository re-read: ADR-001/002, `reservation-flow.md`, `idempotency.md`, migrations 000001–000006 (the
+`outbox_events` table already exists in 000002, unused so far), checkout, webhook, sweeper, reconcile, `internal/app`,
+`cmd/*`, compose, Makefile, config (`AMQP_URL` already required), e2e harness. `main` = `fd7a3a9`, W3 complete.
+
+| Issue | Goal | Acceptance criteria | Depends on | Output |
+|---|---|---|---|---|
+| RIZ-27 | W4-01 RabbitMQ setup: exchange & queues | compose + topology on start; test message visible in UI and consumed; reconnect after broker restart; ADR-003 | RIZ-26 | `internal/platform/mq`, `internal/messaging`, compose service, ADR-003, `docs/messaging.md` |
+| RIZ-28 | W4-02 Outbox pattern: event in the same transaction | one `order.paid` row per PAID order; rollback after `Add` → no row; `Add` needs a tx by type | RIZ-27 | `outbox.Add(ctx, pgx.Tx, …)`, `internal/order/events.go`, `docs/events.md` |
+| RIZ-29 | W4-03 Outbox relay | published < 1 s after commit; broker down 30 s → all sent later; 2 relays → no double send | RIZ-28 | relay in worker, migration (`attempts`, `last_error`) |
+| RIZ-30 | W4-04 Consumer e-ticket + email | email with code + QR in Mailpit; same message 3× → tickets and email once; codes unique | RIZ-29 | `tickets`, `processed_messages`, Mailpit, `GET /v1/orders/{id}/tickets` |
+| RIZ-31 | W4-05 Consumer sales report | summary = direct count after 100 paid orders; duplicates don't double | RIZ-30 | `sales_summary`, admin summary endpoint, `make verify-summary` |
+| RIZ-32 | W4-06 Retry backoff & DLQ | Mailpit down → 3 retries with growing delay → DLQ; replay → email sent, no duplicate tickets; bad JSON → DLQ without retry; main queue keeps flowing | RIZ-31 | retry queues, DLQ admin peek/replay |
+| RIZ-33 | W4-07 Resilience integration tests | 4 scenarios; passes 5× in a row; < 3 min | RIZ-32 | Testcontainers suite, README *Ketahanan* |
+
+## Dependency graph (Linear `blocks` / `blocked by`)
+
+```
+RIZ-26 (W3-06) ─▶ RIZ-27 ─▶ RIZ-28 ─▶ RIZ-29 ─▶ RIZ-30 ─▶ RIZ-31 ─▶ RIZ-32 ─▶ RIZ-33 ─▶ RIZ-34 (W5)
+```
+
+A strict chain: issues are implemented in that order, one branch and one PR each. W5 is out of scope.
+
+## Interpretations and conflicts (recorded before implementation)
+
+| # | Topic | Linear text | Decision | Reason |
+|---|---|---|---|---|
+| C1 | "status CONFIRMED" (RIZ-30 step) | "update status order → CONFIRMED (atau catat waktu konfirmasi)" | Record `confirmed_at`; no new order status | Linear allows either. A new status would change the W3 state machine, the webhook transition table and `chk_orders_status`, which is outside W4. |
+| C2 | Retry routing (RIZ-32) | retry queues with TTL and DLX "kembali ke exchange utama" | Retry queues dead-letter back to `orders` with routing key `requeue.<queue>`, bound only to the original queue | Re-publishing with `order.paid` would deliver a ticket retry to the confirm and report queues again. |
+| C3 | Retry delays (RIZ-32) | 5 s / 30 s / 2 m | Defaults 5 s / 30 s / 2 m, configurable by env so tests run in seconds | Tests must not wait minutes; queue names derived from the delay. |
+| C4 | Broker outage and the API | not specified | API connects to RabbitMQ in the background; checkout and webhooks never need the broker (outbox); RabbitMQ is not part of `/readyz` | Keeps W3 availability; the outbox absorbs outages (RIZ-29 AC2). |
+| C5 | Which transitions emit `order.paid` (RIZ-28) | "order.paid" on payment | Only `PENDING_PAYMENT → PAID`; `PAID_AFTER_EXPIRY` / `REFUND_REQUIRED` emit nothing | Those orders have no stock and must not get tickets. |
+
+## DoD standar (applies to every issue)
+
+| Item | How it is verified |
+|---|---|
+| Merged into `main` through a PR, CI green | Squash-merge after local gates. The repo has **no GitHub Actions / required checks**, so local gates are the CI evidence. |
+| Relevant tests (unit, integration, or load) | Per-issue rows below; integration tests use real PostgreSQL, Redis, RabbitMQ (Testcontainers) |
+| Lint clean, no `TODO` without an issue number, no `nolint` | `golangci-lint run` (default, `integration`, `e2e` tags) + `grep` |
+| Docs updated when behaviour, endpoints, or run steps change | Per-issue rows below |
+| Every acceptance criterion checked | This matrix |
+
+---
+
+## RIZ-27 — W4-01 Setup RabbitMQ: exchange & queue · 🟡 implemented
+
+| Requirement | Acceptance criterion | Implementation | Test evidence | Status |
+|---|---|---|---|---|
+| RabbitMQ in compose with management UI (15672) and healthcheck | step 1, AC1 | `deploy/docker-compose.dev.yml` service `rabbitmq` (`rabbitmq:3.13.7-management-alpine`, user from `RABBITMQ_USER`, volume `rabbitmq_data`, `rabbitmq-diagnostics check_port_connectivity`) | `make compose-up` → `warticket-rabbitmq Healthy`; existing postgres/redis containers untouched (Up 8 h) | 🟡 |
+| Topology created at API/worker start | AC1, step 2 | `internal/messaging.Topology()` declared by `mq.Client.connect` on every (re)connect | Management API after `make run`/`make run-worker`: exchanges `orders` (topic), `orders.dlx` (direct); 8 queues; `TestIntegrationApplicationTopology` | 🟡 |
+| Exchange `orders` topic; queues `order.paid.confirm/.ticket/.report` bound to `order.paid`; each `x-dead-letter-exchange=orders.dlx` + own DLQ | step 2 | `internal/messaging/topology.go` (`x-dead-letter-routing-key` = queue name, DLQ `<queue>.dlq` bound on `orders.dlx`) | `TestTopologyGivesEveryWorkQueueItsOwnDeadLetterQueue` (unit); `TestIntegrationApplicationTopology` (fan-out to 3 queues; reject from ticket lands only in `order.paid.ticket.dlq`) | 🟡 |
+| `Publish(ctx, routingKey, msg)` with publisher confirms | step 3 | `mq.Client.Publish` / `PublishMessage`: confirm mode, `PublishWithDeferredConfirmWithContext` + `WaitContext`; nack → `ErrNotConfirmed` | `TestIntegrationPublishConsumeRoundTrip`, `TestIntegrationPublishFailureIsReportedAndClientRecovers` | 🟡 |
+| `Consume(queue, handler)` with `Qos(prefetch=20)`, manual Ack/Nack | step 3 | `mq.Client.Consume`: own channel, `Qos(20)`, autoAck off; nil → Ack, error → Nack(requeue=false) → DLQ, shutdown → Nack(requeue=true) | `TestIntegrationPrefetchBoundsUnacknowledged` (30 msgs, 20 in flight), `TestIntegrationHandlerErrorDeadLetters` (1 call, DLQ 1), `TestIntegrationShutdownRequeuesInFlightMessage` | 🟡 |
+| Reconnect with backoff via `NotifyClose` | step 3, AC3 | `mq.Client.Run`: `NotifyClose` on connection + publish channel, backoff 250 ms → 10 s with crypto jitter; consumers resubscribe | `TestIntegrationReconnectAfterBrokerRestart` (Stop/Start same port, publish + consume after); manual: `docker restart warticket-rabbitmq` → API and worker log "connection lost" → "connected", `make mq-ping` consumed after restart | 🟡 |
+| Envelope `id, type, occurred_at, payload, trace_id` | step 4 | `mq.Envelope` (JSON), `id` also AMQP `message_id` | `TestIntegrationPublishConsumeRoundTrip` (all fields round-trip) | 🟡 |
+| Test message visible in the UI and consumed by the worker | AC2 | `cmd/mqping` (`make mq-ping`) → `diagnostics.ping`; worker consumer logs `diagnostics ping consumed` | Manual run: `published and confirmed 8f75b0d6…`; worker log same `message_id`; management API `diagnostics.ping` publish 1 / deliver 1 / ack 1, 1 consumer | 🟡 |
+| ADR-003 RabbitMQ vs Kafka | AC4 | `docs/adr/003-rabbitmq-vs-kafka.md` | file present | 🟡 |
+| Pitfall: channel not thread-safe | pitfall | publish channel behind `pubMu`; one channel per consumer | `-race` on all tests | 🟡 |
+| Pitfall: avoid infinite requeue loop | pitfall | handler error → `Nack(requeue=false)` (DLQ), never `requeue=true` except on shutdown | `TestIntegrationHandlerErrorDeadLetters` (handler called exactly once) | 🟡 |
+| Integration test publish → consume with Testcontainers RabbitMQ | testing | `internal/testutil/rabbitmq.go` (`rabbitmq:3.13.7-management-alpine`, fixed host port) | `internal/platform/mq/mq_integration_test.go` (6 tests), `internal/messaging/topology_integration_test.go` | 🟡 |
+| DoD: topology diagram in `docs/` | DoD | `docs/messaging.md` (Mermaid diagram + table + client behaviour) | file present | 🟡 |
+| Security: AMQP URL (credentials) never logged | rule | `mq.redact` for dial errors; URL never passed to the logger | `TestRedactNeverLeaksTheURL`; manual run: 0 occurrences of credentials or `amqp://` in API/worker logs | 🟡 |
