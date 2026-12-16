@@ -167,7 +167,7 @@ A strict chain: issues are implemented in that order, one branch and one PR each
 | Retries durable; concurrent consumers and replays safe | reliability | Durable delay queues, persistent messages; `basic.get` gives each message to one replay; replay run id stops re-taking a returned message | `TestIntegrationPendingRetrySurvivesConsumerAndBrokerRestart`, `TestIntegrationCompetingConsumersRetryEachMessageOnce` (2 consumers, 100 msgs, each handled exactly twice), `TestIntegrationConcurrentReplaysMoveEachMessageOnce` (200 msgs, split 100/100), `TestIntegrationReplayOfAStillFailingMessageDoesNotLoop` | ✅ |
 | DoD: retry/DLQ flow diagram in `docs/` | DoD | `docs/messaging.md` § Retry & DLQ (mermaid + lifecycle + runbook), ADR-003 §4.2 | file present | ✅ |
 
-## RIZ-33 — W4-07 Integration test ketahanan queue & worker · 🟡 implemented
+## RIZ-33 — W4-07 Integration test ketahanan queue & worker · ✅ Done (PR #29)
 
 | Requirement | Acceptance criterion | Implementation | Test evidence | Status |
 |---|---|---|---|---|

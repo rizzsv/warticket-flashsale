@@ -13,7 +13,7 @@ Catatan eksekusi milestone W4 (`RIZ-27` … `RIZ-33`). Diperbarui setiap issue s
 | RIZ-30 | W4-04 Consumer e-tiket + email | ✅ Done (PR #26, merge `0917809`) |
 | RIZ-31 | W4-05 Consumer rekap penjualan | ✅ Done (PR #27, merge `d8fba1c`) |
 | RIZ-32 | W4-06 Retry backoff & DLQ | ✅ Done (PR #28, merge `db07f0c`) |
-| RIZ-33 | W4-07 Integration test ketahanan | 🟡 In Progress (PR menyusul) |
+| RIZ-33 | W4-07 Integration test ketahanan | ✅ Done (PR #29, squash-merge) |
 
 ---
 
@@ -286,7 +286,7 @@ Semua file dikembalikan byte-identik (`cmp`), cadangan di scratchpad dihapus.
 ## RIZ-33 — W4-07 Integration test ketahanan queue & worker
 
 - **Branch:** `rizqsyafriano/riz-33-w4-07-integration-test-queue-worker` (dari `main` `db07f0c`)
-- **Linear:** Backlog → In Progress (2026-12-17)
+- **Linear:** Backlog → In Progress → Done setelah merge PR #29 (2026-12-17)
 - **Kode:** `test/resilience/resilience_test.go` (4 skenario, worker asli in-process), `make test-resilience`,
   README § Ketahanan. Perbaikan produk: `ticket.ErrEmailInProgress` + validasi config lease vs retry. Test infra:
   start ulang container Postgres/Redis bila port host tidak bisa dihubungi.
