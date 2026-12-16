@@ -66,12 +66,19 @@ type fakeGateway struct {
 	calls           atomic.Int32
 	uncommitted     atomic.Int32
 	lockedDuringRPC atomic.Int32
-	failNext        atomic.Int32
+	failNext        atomic.Int32 // answer 503 without creating an intent
+	hangNext        atomic.Int32 // create the intent, then stall past the client timeout (unknown outcome)
+	hangFor         time.Duration
+	delay           time.Duration // added to every successful answer
+
+	mu       sync.Mutex
+	intents  map[string]string   // order_id -> payment_ref, idempotent per order like a real gateway
+	idemKeys map[string][]string // order_id -> Idempotency-Key header of every call
 }
 
 func newFakeGateway(t *testing.T) *fakeGateway {
 	t.Helper()
-	gw := &fakeGateway{pool: orderStack.Postgres.Pool}
+	gw := &fakeGateway{pool: orderStack.Postgres.Pool, intents: map[string]string{}, idemKeys: map[string][]string{}}
 	gw.srv = httptest.NewServer(http.HandlerFunc(gw.serve))
 	t.Cleanup(gw.srv.Close)
 	return gw
@@ -88,14 +95,33 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	g.inspect(r.Context(), body.OrderID)
 
+	g.mu.Lock()
+	g.idemKeys[body.OrderID] = append(g.idemKeys[body.OrderID], r.Header.Get("Idempotency-Key"))
+	g.mu.Unlock()
+
 	if g.failNext.Load() > 0 {
 		g.failNext.Add(-1)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+
+	g.mu.Lock()
+	ref, ok := g.intents[body.OrderID]
+	if !ok {
+		ref = "pay_" + body.OrderID
+		g.intents[body.OrderID] = ref
+	}
+	g.mu.Unlock()
+
+	if g.hangNext.Load() > 0 {
+		g.hangNext.Add(-1)
+		time.Sleep(g.hangFor) // the intent exists, but the client gives up first
+	}
+	time.Sleep(g.delay)
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	if err := json.NewEncoder(w).Encode(map[string]string{"payment_ref": "pay_" + body.OrderID, "order_id": body.OrderID}); err != nil {
+	if err := json.NewEncoder(w).Encode(map[string]string{"payment_ref": ref, "order_id": body.OrderID}); err != nil {
 		g.lockedDuringRPC.Add(1) // surfaces as a test failure in assertNoRPCInsideTx
 	}
 }
@@ -147,8 +173,26 @@ type checkoutIntegrationEnv struct {
 	priceIDR int64
 }
 
+// envOptions tunes the stack for failure-path tests. Zero values mean the production-like defaults.
+type envOptions struct {
+	lockTimeout    time.Duration               // IDEMPOTENCY_LOCK_TIMEOUT (default 1m)
+	paymentTimeout time.Duration               // PAYMENT_TIMEOUT (default 2s)
+	wrap           func(Checkouter) Checkouter // e.g. inject a process crash around the service
+}
+
 func newCheckoutIntegrationEnv(t *testing.T, quota int32) *checkoutIntegrationEnv {
 	t.Helper()
+	return newCheckoutIntegrationEnvWith(t, quota, envOptions{})
+}
+
+func newCheckoutIntegrationEnvWith(t *testing.T, quota int32, opts envOptions) *checkoutIntegrationEnv {
+	t.Helper()
+	if opts.lockTimeout <= 0 {
+		opts.lockTimeout = time.Minute
+	}
+	if opts.paymentTimeout <= 0 {
+		opts.paymentTimeout = 2 * time.Second
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 	if err := orderStack.Reset(ctx); err != nil {
@@ -190,7 +234,7 @@ func newCheckoutIntegrationEnv(t *testing.T, quota int32) *checkoutIntegrationEn
 	}
 	env.tokens = tokens
 
-	payClient, err := payment.NewHTTPClient(env.gw.srv.URL, 2*time.Second)
+	payClient, err := payment.NewHTTPClient(env.gw.srv.URL, opts.paymentTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +243,7 @@ func newCheckoutIntegrationEnv(t *testing.T, quota int32) *checkoutIntegrationEn
 		PaymentTTL: 15 * time.Minute, CallbackURL: "http://api.test/v1/webhooks/payment",
 	}, log)
 
-	idemStore, err := idempotency.NewPostgresStore(pool, 24*time.Hour, time.Minute)
+	idemStore, err := idempotency.NewPostgresStore(pool, 24*time.Hour, opts.lockTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +252,11 @@ func newCheckoutIntegrationEnv(t *testing.T, quota int32) *checkoutIntegrationEn
 		return id.UserID, ok
 	}, log)
 	router := httpserver.NewRouter(config.Config{AppEnv: "prod"}, log, nil, func(r chi.Router) {
-		NewHandler(env.svc, log).RegisterRoutes(r, auth.RequireAuth(tokens, log), idem.Handler)
+		var svc Checkouter = env.svc
+		if opts.wrap != nil {
+			svc = opts.wrap(env.svc)
+		}
+		NewHandler(svc, log).RegisterRoutes(r, auth.RequireAuth(tokens, log), idem.Handler)
 	})
 	env.api = httptest.NewServer(router)
 	t.Cleanup(env.api.Close)

@@ -7,7 +7,7 @@ Catatan eksekusi milestone W3 (`RIZ-21` … `RIZ-26`). Diperbarui setiap issue s
 | Issue | Judul | Status |
 |---|---|---|
 | RIZ-21 | W3-01 Middleware Idempotency-Key | ✅ Done (Linear Done, diverifikasi ulang 2026-12-16) |
-| RIZ-22 | W3-02 Transactional Checkout API | 🟡 PR dibuka, menunggu approval merge |
+| RIZ-22 | W3-02 Transactional Checkout API | 🟡 PR #17 ditahan owner → audit selesai, menunggu approval merge |
 | RIZ-23 | W3-03 Payment Gateway Simulator | ⬜ Belum mulai |
 | RIZ-24 | W3-04 Payment Webhook | ⬜ Belum mulai |
 | RIZ-25 | W3-05 Stock Reconciliation | ⬜ Belum mulai |
@@ -180,3 +180,44 @@ disentuh saat checkout); client payment dibuat di RIZ-22 karena urutan dependens
 ### Next dependency
 
 RIZ-23 (W3-03 Payment gateway simulator) — diblokir RIZ-22; mulai setelah PR RIZ-22 di-merge dengan approval owner.
+
+### Audit owner: Idempotency-Key vs. kegagalan payment gateway (PR #17 ditahan, 2026-12-16)
+
+**Hipotesis yang diaudit:** respons `502` setelah commit disimpan sebagai `COMPLETED`. Akibatnya retry dengan key `K1`
+hanya mendapat replay `502` dan tidak pernah sampai ke handler checkout.
+
+**Hasil: hipotesis tidak terbukti.** Tidak ada perubahan kode produksi.
+
+- `internal/platform/idempotency/middleware.go` `execute`: `status >= 500 || overflow` → `release`; selain itu → `complete`.
+  Panic atau abort → `release` lewat `defer`. `5xx` tidak pernah disimpan.
+- `ReleaseKey` (`queries/idempotency.sql`): `DELETE … WHERE lock_token = $token AND status = 'IN_PROGRESS'`. Hanya pemilik
+  lock yang bisa melepas key, dan key yang sudah `COMPLETED` tidak bisa dihapus.
+- `CompleteKey`: `UPDATE … WHERE lock_token = $token AND status = 'IN_PROGRESS'`. Request zombie dengan token lama tidak
+  bisa menimpa hasil.
+- `ReclaimKey`: mengambil alih key `IN_PROGRESS` yang basi (lebih lama dari `IDEMPOTENCY_LOCK_TIMEOUT`, payload sama), atau key
+  yang lewat TTL. Ini memulihkan crash setelah commit.
+- `internal/order/checkout.go` `resumableOrder`: dengan key sama + user sama + order `PENDING_PAYMENT` + `pay_before > now`,
+  order yang sudah ada dilanjutkan dan tidak ada insert baru. `orders.reservation_id UNIQUE` tetap jadi pertahanan terakhir.
+
+**Bukti reproduksi** (`internal/order/checkout_retry_integration_test.go`, PostgreSQL + Redis asli, stack HTTP lengkap):
+
+| Skenario | Test | Hasil |
+|---|---|---|
+| K1 → commit → gateway 503 → API 502 → retry K1 | `TestIntegrationAudit502IsNotStoredAndSameKeyRetryResumesSameOrder` | Tidak ada baris idempotency setelah 502. Retry dieksekusi (bukan replay) → 201 dengan `order_id` yang sama, 1 order, 1 item. Panggilan ketiga me-replay 201 byte-identik tanpa panggilan gateway. |
+| 10 retry K1 paralel setelah 502 | `TestIntegrationAuditConcurrentSameKeyRetriesAfter502` | 1 eksekusi, 9× `409 IDEMPOTENCY_IN_PROGRESS`, 1 panggilan gateway, 1 order |
+| Proses crash setelah commit (tanpa `payment_ref` / setelah `payment_ref` tersimpan) | `TestIntegrationAuditCrashAfterCommitRecoversWithSameKey` (2 subtest) | Sebelum lock timeout: 409. Sesudahnya retry K1 mengambil alih dan membalas 201 dengan order yang sama. Zombie tidak bisa menimpa `COMPLETED`. |
+| Gateway timeout, hasil tak diketahui (intent dibuat, client menyerah) | `TestIntegrationAuditGatewayTimeoutWithUnknownOutcomeConverges` | 502 tidak disimpan. Retry mendapat `payment_ref` yang sama. 1 intent. Kedua panggilan membawa `Idempotency-Key = order_id`. |
+
+**Test sebelum/sesudah:** keempat test baru langsung **PASS** pada kode PR #17 yang tidak diubah (commit `44973a8`).
+Untuk membuktikan test-nya bisa gagal, middleware dimutasi sementara (`5xx` disimpan sebagai `COMPLETED`). Hasilnya 4 test
+gagal, yaitu 3 test audit + `TestIntegrationCheckoutGatewayDownThenSameKeyResumes` (pesan: `502 must not be stored: found
+idempotency row status=COMPLETED`, `resume status = 502`). Mutasi dikembalikan dan `git diff` middleware kosong.
+
+**Catatan terbuka C6:** konvergensi pada timeout bergantung pada gateway yang men-dedup berdasarkan `Idempotency-Key`.
+Kriteria Linear RIZ-23 tidak mensyaratkannya, jadi ini dicatat sebagai keputusan owner, bukan perubahan scope.
+
+**Gate setelah audit:** gofmt/goimports bersih · `go vet` (default + integration) exit 0 · `make lint` exit 0 · lint
+`--build-tags=integration` exit 0 · `make test` exit 0 (14 paket ok) · `go test -race -tags=integration -count=1 -p 4 ./...`
+exit 0 (15/15 paket ok) · `-race -count=5` pada test audit + konkurensi checkout exit 0, tanpa `DATA RACE` · suite RIZ-21
+(`internal/platform/idempotency`, integration + race) ok, 34 test/subtest PASS · 0 FAIL/SKIP di paket `order` dan
+`idempotency`.
