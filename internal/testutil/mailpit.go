@@ -8,9 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -18,7 +21,8 @@ import (
 // MailpitImage is pinned to match deploy/docker-compose.dev.yml.
 const MailpitImage = "axllent/mailpit:v1.35.1"
 
-// MailpitEnv owns a Mailpit SMTP mock: SMTP on SMTPHost:SMTPPort, its HTTP API on APIURL.
+// MailpitEnv owns a Mailpit SMTP mock: SMTP on SMTPHost:SMTPPort, its HTTP API on APIURL. Both are bound to fixed
+// host ports, so they stay valid across Stop and Start (W4-06: "Mailpit down" is a stopped container).
 type MailpitEnv struct {
 	Container *testcontainers.DockerContainer
 	SMTPHost  string
@@ -56,10 +60,25 @@ type MailpitDetail struct {
 
 // StartMailpit starts a pinned Mailpit.
 func StartMailpit(ctx context.Context) (*MailpitEnv, error) {
+	smtpPort, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	apiPort, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	loopback := netip.MustParseAddr("127.0.0.1")
 	ctr, err := testcontainers.Run(ctx, MailpitImage,
 		testcontainers.WithExposedPorts("1025/tcp", "8025/tcp"),
 		testcontainers.WithWaitStrategyAndDeadline(2*time.Minute,
 			wait.ForHTTP("/readyz").WithPort("8025/tcp"), wait.ForListeningPort("1025/tcp")),
+		testcontainers.WithHostConfigModifier(func(hc *container.HostConfig) {
+			hc.PortBindings = network.PortMap{
+				network.MustParsePort("1025/tcp"): {{HostIP: loopback, HostPort: strconv.Itoa(smtpPort)}},
+				network.MustParsePort("8025/tcp"): {{HostIP: loopback, HostPort: strconv.Itoa(apiPort)}},
+			}
+		}),
 	)
 	if err != nil {
 		if ctr != nil {
@@ -67,23 +86,26 @@ func StartMailpit(ctx context.Context) (*MailpitEnv, error) {
 		}
 		return nil, fmt.Errorf("start mailpit container: %w", err)
 	}
-	host, err := ctr.Host(ctx)
-	if err != nil {
-		return nil, err
+	return &MailpitEnv{Container: ctr, SMTPHost: "127.0.0.1", SMTPPort: smtpPort,
+		APIURL: fmt.Sprintf("http://127.0.0.1:%d", apiPort)}, nil
+}
+
+// Stop stops Mailpit without removing it: SMTP connections are refused until Start. Messages are kept in memory
+// only, so they are gone after a restart.
+func (m *MailpitEnv) Stop(ctx context.Context) error {
+	timeout := 5 * time.Second
+	if err := m.Container.Stop(ctx, &timeout); err != nil {
+		return fmt.Errorf("stop mailpit: %w", err)
 	}
-	smtp, err := ctr.MappedPort(ctx, "1025/tcp")
-	if err != nil {
-		return nil, err
+	return nil
+}
+
+// Start starts a stopped Mailpit again on the same host ports and waits until it is ready.
+func (m *MailpitEnv) Start(ctx context.Context) error {
+	if err := m.Container.Start(ctx); err != nil {
+		return fmt.Errorf("start mailpit: %w", err)
 	}
-	api, err := ctr.PortEndpoint(ctx, "8025/tcp", "http")
-	if err != nil {
-		return nil, err
-	}
-	port, err := strconv.Atoi(smtp.Port())
-	if err != nil {
-		return nil, err
-	}
-	return &MailpitEnv{Container: ctr, SMTPHost: host, SMTPPort: port, APIURL: api}, nil
+	return nil
 }
 
 // Messages lists the received messages, newest first.
