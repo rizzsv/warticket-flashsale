@@ -113,3 +113,24 @@ X-Signature: <HEX_HMAC_SHA256>
 # -> 200 OK
 # {"event_id":"evt_1","status":"processed","outcome":"PAID"}
 # Same event again -> 200 OK {"event_id":"evt_1","status":"duplicate"}
+
+### Stock reconciliation (W3-05): admin only (Authorization: Bearer <ADMIN_JWT>)
+# Compares stock:{category_id} in Redis with quota - sold - HELD - PENDING_PAYMENT from PostgreSQL.
+#   fix omitted / fix=false -> report only (missing key is still restored); fix=true -> correct a confirmed difference.
+# Redis above expected is lowered at once; Redis below expected is raised only when the category is quiet,
+# otherwise the action is DEFERRED (retry when the sale is quiet). Every action except IN_SYNC/TRANSIENT is stored
+# in stock_discrepancies. Responses: 200, 400 INVALID_CATEGORY_ID / INVALID_FIX, 401, 403 (not admin),
+# 404 CATEGORY_NOT_FOUND, 409 RECONCILE_IN_PROGRESS.
+POST http://localhost:8082/v1/admin/categories/<CATEGORY_ID>/reconcile?fix=true
+Authorization: Bearer <ADMIN_JWT>
+
+# -> 200 OK
+# {
+#   "category_id": "<CATEGORY_ID>",
+#   "action": "FIXED",
+#   "expected": 39,
+#   "actual": 46,
+#   "difference": 7,
+#   "applied": 39,
+#   "breakdown": {"quota": 50, "sold": 4, "held": 4, "pending_payment": 3}
+# }

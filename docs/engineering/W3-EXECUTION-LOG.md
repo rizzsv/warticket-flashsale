@@ -9,8 +9,8 @@ Catatan eksekusi milestone W3 (`RIZ-21` … `RIZ-26`). Diperbarui setiap issue s
 | RIZ-21 | W3-01 Middleware Idempotency-Key | ✅ Done (Linear Done, diverifikasi ulang 2026-12-16) |
 | RIZ-22 | W3-02 Transactional Checkout API | ✅ Done (PR #17, merge `bd21bac`, owner approval eksplisit) |
 | RIZ-23 | W3-03 Payment Gateway Simulator | ✅ Done (PR #18, merge `036016c`, squash-merge otomatis setelah semua gate lulus) |
-| RIZ-24 | W3-04 Payment Webhook | 🟡 PR dibuka (lihat bagian RIZ-24) |
-| RIZ-25 | W3-05 Stock Reconciliation | ⬜ Belum mulai |
+| RIZ-24 | W3-04 Payment Webhook | ✅ Done (PR #19, merge `942778e`, squash-merge otomatis setelah semua gate lulus) |
+| RIZ-25 | W3-05 Stock Reconciliation | 🟡 PR dibuka (lihat bagian RIZ-25) |
 | RIZ-26 | W3-06 E2E Test Suite | ⬜ Belum mulai |
 
 ---
@@ -352,3 +352,59 @@ urutan "webhook mengunci duluan" juga dibuktikan deterministik oleh `TestIntegra
 ### Next dependency
 
 RIZ-25 (rekonsiliasi) memakai invariant `sold + Redis + HELD + PENDING_PAYMENT = quota` yang kini dijaga webhook.
+
+## RIZ-25 — W3-05 Rekonsiliasi stok Redis vs Postgres
+
+- **Linear:** In Progress (2026-12-16); RIZ-24 Done dan merged (`942778e`) sebelum mulai
+- **Branch:** `rizqsyafriano/riz-25-w3-05-rekonsiliasi-stok-redis-vs` (dari `main` `942778e`)
+- **Migrasi:** `000006_stock_discrepancies` (baru)
+
+### File
+
+| File | Keterangan |
+|---|---|
+| `migrations/000006_stock_discrepancies.{up,down}.sql` | Log audit selisih: expected, actual (`NULL` = key hilang), applied, rincian quota/sold/held/pending, `action` dan `source` ber-CHECK |
+| `internal/reconcile/` (+ `queries`, `db` via sqlc, entri baru di `sqlc.yaml`) | `ComputeExpectedStock` (satu statement), `Reconcile` (advisory lock per kategori, dua sampel, warm-up `SET NX`, lapor, perbaikan relatif, cek "sepi" untuk menaikkan), `ReconcileAll`, `Run` (startup + interval), handler admin |
+| `internal/reservation/stock/scripts/adjust.lua`, `store.go` | `Adjust` (delta, clamp `[0, quota]`); `WarmUpAll`/`CategorySeed` dihapus (rumus `quota − sold`, satu pemakai, tanpa test) |
+| `internal/reservation/lock.go` | `RedisLocker.ReservationsInFlight` (SCAN `lock:resv:*:{event}`) |
+| `internal/reservation/service.go` | `WithExpectedStock` (opsi variadik; signature lama tetap) untuk lazy warm-up (C8) |
+| `internal/platform/config/config.go` | `RECONCILE_INTERVAL` (default `1m`, harus positif) |
+| `cmd/api/main.go`, `cmd/worker/main.go` | Startup API: `ReconcileAll(report)` menggantikan `WarmUpAll`; route admin; worker menjalankan `Run` mode lapor |
+| `internal/testutil/containers.go` | `TruncateAll` ikut mengosongkan `stock_discrepancies` dan `processed_webhooks` |
+| Test | `internal/reconcile/*_test.go` (unit), `internal/integration/reconcile_integration_test.go`, `migrations_integration_test.go` (000006), `store_integration_test.go` (`Adjust`), `concurrency_test.go` (lazy warm-up), `config_test.go` |
+| Docs | ADR-002 §7 *Kalau Redis mati*, `reservation-flow.md` #5/#19/#20, `database-schema.md` §10, `api-examples.http`, README, `.env.example`, matrix |
+
+### Hasil verifikasi
+
+| Gate | Perintah | Hasil |
+|---|---|---|
+| gofmt / goimports | `gofmt -l cmd internal`, `goimports -l -local … cmd internal` | tanpa output (setelah `gofmt -w` pada satu test) |
+| vet | `go vet ./...` + `-tags=integration` | exit 0 |
+| lint | `make lint` + `--build-tags=integration` | exit 0. Temuan awal errcheck (error `GetRemaining` diabaikan di test) dan gosec G115 (`int → int32` di test) diperbaiki di kode, tanpa `nolint`. |
+| build | `make build` | exit 0 |
+| sqlc | checksum `internal/*/db/*.go` sebelum/sesudah `sqlc generate` | sama |
+| unit + race | `make test` | exit 0; 18 paket ok, 0 FAIL; `internal/reconcile` 82.8 % (logika & handler hampir penuh; adapter PostgreSQL dicakup integration) |
+| integration + race | `go test -race -tags=integration -count=1 -p 4 ./...` | exit 0; 19 paket ok, 0 FAIL; tanpa `DATA RACE` |
+| flakiness | unit `internal/reconcile` `-count=20`; integration `Reconcile\|LazyWarmUp\|Migrations` `-count=5`; `Adjust` `-count=5` | exit 0 semuanya |
+| mutation | cek "sepi" diganti `return true` | `TestIntegrationReconcileFixAlongsideReservationsDoesNotOverAllocate` gagal 3/3 (45 unit ditahan untuk kuota 40); dikembalikan, diverifikasi tidak ada sisa |
+
+### Keputusan
+
+- **C7, C8** diselesaikan; **C9** diperluas dengan kasus cerminnya (pelepasan yang commit sebelum warm-up menghitung
+  `expected`, tetapi langkah Redis-nya jalan setelahnya), keduanya di ADR-002 §7.
+- **C11** baru: perbaikan menurunkan langsung, menaikkan hanya saat kategori sepi (`DEFERRED` bila tidak). Ditemukan
+  saat menguji: dua sampel berturut-turut bisa sama-sama menunjukkan defisit palsu dari pekerjaan berjalan (4–11 kali
+  per run uji).
+- Job worker tetap mode lapor (Linear langkah 4: default lapor). Warm-up key hilang tetap dilakukan di mode lapor
+  (langkah 3).
+
+### Keterbatasan
+
+- Risiko sisa C9 (milidetik di sekitar kehilangan data Redis) tidak bisa dihapus tanpa mengubah jalur reservasi;
+  penjaga terakhirnya guard kuota RIZ-24, dibuktikan `TestIntegrationReconcileRedisFlushDuringTrafficNeverOversells`.
+- `ReservationsInFlight` memakai `SCAN` (hanya di jalur admin yang menaikkan counter).
+- Belum ada metrik Prometheus; selisih tersedia lewat log terstruktur dan `stock_discrepancies` (dashboard di W5-03).
+
+### Next dependency
+
+RIZ-26 (e2e) memakai invariant yang sama (`sold + Redis + HELD + PENDING_PAYMENT = quota`) di akhir setiap skenario.

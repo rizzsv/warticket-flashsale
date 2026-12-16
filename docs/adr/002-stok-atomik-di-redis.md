@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Tanggal:** 2026-12-15
 - **Konteks Milestone:** `W1–2 · Katalog & reservasi` (`RIZ-15`)
+- **Update 2026-12-16 (`RIZ-25`, W3-05):** rekonsiliasi Redis vs PostgreSQL, lihat §7 *Kalau Redis mati*.
 
 ---
 
@@ -43,7 +44,7 @@ Detail diagram state dan sequence tersedia di [docs/design/reservation-flow.md](
 ### Model Konsistensi Lintas Redis & PostgreSQL
 - **System of Record:** PostgreSQL (`reservations`, `ticket_categories`, `orders`).
 - **Jendela Ketidaksinkronan (Failure Windows):**
-  1. *Crash setelah `Redis.Reserve`, sebelum `Postgres.Insert`:* Stok Redis berkurang sementara tanpa baris DB (under-allocation sementara, **bukan oversell**). Akan dipulihkan oleh job rekonsiliasi (`W3-05`) yang menghitung ulang `quota - sold - active_held`.
+  1. *Crash setelah `Redis.Reserve`, sebelum `Postgres.Insert`:* Stok Redis berkurang sementara tanpa baris DB (under-allocation sementara, **bukan oversell**). Dideteksi oleh job rekonsiliasi (`W3-05`) yang menghitung ulang `quota − sold − HELD − PENDING_PAYMENT` (§7).
   2. *Crash setelah Sweeper `COMMIT (EXPIRED)`, sebelum `Redis.Release`:* Baris DB sudah `EXPIRED`, stok Redis belum kembali (under-allocation sementara, **bukan oversell**). Dipulihkan oleh rekonsiliasi (`W3-05`), dan jika release dicoba ulang untuk `resv_id` sama, marker `released:{resv_id}` mencegah double release.
 - **Invariant yang selalu dijaga:** Pada semua skenario kegagalan tunggal di atas, sistem memilih **fail-closed (under-sell sementara yang bisa direkonsiliasi)**, bukan **oversell**.
 
@@ -77,7 +78,7 @@ Detail diagram state dan sequence tersedia di [docs/design/reservation-flow.md](
 - Kegagalan Redis atau PostgreSQL memiliki jalur degradasi yang jelas (fail-closed, tidak pernah oversell).
 
 ### Negatif & Trade-offs
-- **Warm-up wajib:** Key `stock:{category_id}` di Redis harus diinisialisasi (`SET ... NX`) dari PostgreSQL (`quota - sold - active_held` atau `quota - sold` saat startup) sebelum menerima reservasi.
+- **Warm-up wajib:** Key `stock:{category_id}` di Redis harus diinisialisasi (`SET ... NX`) dari PostgreSQL sebelum menerima reservasi. Sejak `W3-05` semua jalur warm-up (startup API, job worker, lazy warm-up di reservasi) memakai rumus yang sama: `quota − sold − Σ HELD − Σ PENDING_PAYMENT` (§7).
 - **Butuh rekonsiliasi berkala:** Crash proses tepat di celah antara mutasi Redis dan PostgreSQL dapat menyebabkan sedikit stok "tertahan" sementara sampai job rekonsiliasi (`W3-05`) menyelaraskan counter Redis dari PostgreSQL.
 - **Kompleksitas dua store:** Testing wajib mencakup unit test mock sekaligus integration test ke Redis & PostgreSQL nyata via Testcontainers (`RIZ-20`).
 
@@ -91,7 +92,63 @@ Detail diagram state dan sequence tersedia di [docs/design/reservation-flow.md](
 
 ---
 
-## 7. References
+## 7. Kalau Redis mati (rekonsiliasi, `W3-05`)
+
+PostgreSQL adalah sumber kebenaran. Nilai yang **harus** ada di `stock:{category_id}` dihitung dalam satu statement
+(satu snapshot), `internal/reconcile`:
+
+```text
+expected = max(quota − sold − Σqty(reservasi HELD) − Σqty(order PENDING_PAYMENT), 0)
+```
+
+Semua reservasi `HELD` dihitung, termasuk yang sudah lewat `expires_at` tapi belum di-sweep: unitnya masih ditahan
+di Redis sampai sweeper melepasnya (konflik C7). `CONVERTED` tidak dihitung dua kali: order `PENDING_PAYMENT`-nya yang
+dihitung, dan order `PAID` sudah masuk `sold`.
+
+**Arah ketidaksinkronan normal.** Reservasi mengurangi Redis **sebelum** baris `HELD` ter-commit; setiap pelepasan
+(cancel, sweeper, order kedaluwarsa, webhook `FAILED`) commit di PostgreSQL **sebelum** menambah Redis. Jadi pekerjaan
+yang sedang berjalan hanya bisa membuat Redis tampak **di bawah** `expected`, tidak pernah di atasnya.
+
+| Kejadian | Penanganan |
+|---|---|
+| Redis restart tanpa data / key dihapus | Key dibuat ulang `SET NX expected`. Selama key hilang, `reserve` dan `release` adalah no-op (`-2`), jadi tidak ada yang tercatat ganda di antara baca dan tulis; pengecualian yang tersisa ada di *Risiko sisa* di bawah. Dijalankan saat startup API, saat startup worker, tiap `RECONCILE_INTERVAL` (default 1 menit), dan oleh lazy warm-up reservasi. Dicatat `WARMED_UP`. |
+| Redis **di atas** `expected` (bahaya: bisa menjual unit yang tidak ada) | Mode default (job worker) hanya melapor: log `WARN` + baris `stock_discrepancies` `REPORTED`. Mode `fix=true` (endpoint admin) **langsung menurunkan**: pekerjaan berjalan hanya bisa menyembunyikan sebagian kelebihan, tidak memalsukannya, jadi penurunan tidak pernah membuang unit yang benar-benar tersedia. |
+| Redis **di bawah** `expected` (under-sell) | Dilaporkan. Mode `fix=true` hanya menaikkan bila kategori **sepi**: tidak ada lock reservasi `lock:resv:*:{event}` (dipegang dari sebelum decrement Redis sampai baris `HELD` ter-commit) dan tidak ada perubahan reservasi/order kategori dalam 30 detik terakhir (menutup jeda commit → release Redis). Bila tidak sepi → `DEFERRED`, tidak ada perubahan; admin mengulang saat event sepi. |
+
+Detail lain:
+
+- **Konfirmasi dua sampel.** Selisih baru ditindaklanjuti bila dua sampel berturut-turut (Redis lalu PostgreSQL)
+  menunjukkan selisih yang sama; selisih yang berubah dianggap pekerjaan berjalan (`TRANSIENT`) dan dicek lagi
+  putaran berikutnya.
+- **Koreksi relatif.** Perbaikan memakai `adjust.lua` (`current + delta`, dibatasi `[0, quota]`), bukan `SET`, sehingga
+  decrement reservasi yang terjadi setelah sampel tidak tertimpa.
+- **Serialisasi.** Satu rekonsiliasi per kategori sekaligus (`pg_try_advisory_xact_lock`) di semua instance API dan
+  worker; admin yang bertabrakan mendapat `409 RECONCILE_IN_PROGRESS`. Koreksi yang sama tidak pernah diterapkan dua kali.
+- **Persistence Redis.** RDB/AOF memperkecil kehilangan data, tetapi tidak menjadi dasar kebenaran: setelah restart,
+  nilai lama dari snapshot bisa sudah basi. Rekonsiliasi membandingkannya dengan PostgreSQL dan melaporkannya.
+
+**Risiko sisa (konflik C9).** Dua celah milidetik di sekitar warm-up setelah Redis kehilangan data membuat counter yang
+dibangun ulang bisa kelebihan:
+
+1. Reservasi yang sudah mengurangi Redis tepat sebelum data hilang, tetapi baris `HELD`-nya baru ter-commit setelah
+   warm-up menghitung `expected`. Tidak ada rumus atas PostgreSQL yang bisa melihat baris yang belum ter-commit.
+2. Pelepasan yang sudah commit di PostgreSQL sebelum warm-up menghitung `expected`, tetapi langkah Redis-nya baru jalan
+   setelah key dibuat ulang (marker `released:{id}` ikut hilang), sehingga unit itu terhitung dua kali.
+
+Besarnya dibatasi oleh pekerjaan yang sedang berjalan pada saat itu. Penjagaan terakhir tetap di PostgreSQL: webhook `PAID`
+menaikkan `sold` dengan `sold + qty <= quota` dan `CHECK (sold <= quota)`; pembayaran yang tidak muat dicatat
+`REFUND_REQUIRED`, tidak pernah oversell. Rekonsiliasi berikutnya melaporkan kelebihan Redis, dan `fix=true` langsung
+menurunkannya (arah yang selalu aman).
+
+Bukti: `TestIntegrationReconcileRestoresDeletedKeyWithinInterval`, `TestIntegrationReconcileReportsDriftAndAdminFixesIt`,
+`TestIntegrationReconcileFixAlongsideReservationsDoesNotOverAllocate` (mutation test: tanpa cek "sepi", 45 unit ditahan
+untuk kuota 40), `TestIntegrationReconcileRedisFlushDuringTrafficNeverOversells`.
+
+---
+
+## 8. References
+
+- [Redis Documentation — Persistence (RDB & AOF)](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
 
 - [Redis Documentation — Scripting with Lua](https://redis.io/docs/latest/develop/interact/programmability/eval-intro/)
 - [Redis Documentation — Keyspace Notifications](https://redis.io/docs/latest/develop/use/keyspace-notifications/)
