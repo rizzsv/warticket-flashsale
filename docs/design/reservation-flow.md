@@ -31,23 +31,56 @@ stateDiagram-v2
 
 ## 2. Order State Machine
 
-> Lifecycle order yang lahir dari state `CONVERTED` di atas. `PENDING_PAYMENT` dan `EXPIRED` sudah diimplementasikan (`W3-02`); transisi webhook `PAID`/`FAILED` diimplementasikan di `W3-04`.
+> Lifecycle order yang lahir dari state `CONVERTED` di atas. `PENDING_PAYMENT` dan `EXPIRED` diimplementasikan di `W3-02`; transisi webhook `PAID`, `FAILED`, dan `PAID_AFTER_EXPIRY` di `W3-04` (`POST /v1/webhooks/payment`).
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_PAYMENT : POST /v1/checkout dari reservasi HELD (W3-02)
-    PENDING_PAYMENT --> PAID : Webhook pembayaran sukses terverifikasi HMAC (W3-04, planned)
-    PENDING_PAYMENT --> FAILED : Webhook pembayaran gagal (W3-04, planned)
+    PENDING_PAYMENT --> PAID : Webhook PAID terverifikasi HMAC, sold += qty (W3-04)
+    PENDING_PAYMENT --> FAILED : Webhook FAILED, stok kembali ke Redis (W3-04)
     PENDING_PAYMENT --> EXPIRED : pay_before lewat, order expiry sweeper (W3-02)
+    EXPIRED --> PAID_AFTER_EXPIRY : Webhook PAID terlambat, refund diperlukan (W3-04)
     PAID --> [*]
     FAILED --> [*]
-    EXPIRED --> [*]
+    PAID_AFTER_EXPIRY --> [*]
 ```
+
+Order dianggap kedaluwarsa saat sweeper menandainya `EXPIRED`, bukan saat `pay_before` lewat. Webhook `PAID` yang
+mengunci order lebih dulu (sweeper memakai `SKIP LOCKED` sehingga melewatinya) tetap menghasilkan `PAID`, karena stok
+order itu belum dikembalikan. Begitu sweeper sudah commit `EXPIRED` dan mengembalikan stok, pembayaran tidak boleh
+lagi menjual tiket (bisa oversell), sehingga order menjadi `PAID_AFTER_EXPIRY`.
 
 | Current State | Trigger | Side Effects | Resulting State |
 |---|---|---|---|
 | *(none)* | `POST /v1/checkout` | Lihat baris `HELD → CONVERTED` di tabel reservasi; stok tetap ditahan | `PENDING_PAYMENT` |
 | `PENDING_PAYMENT` | Order expiry sweeper (`cmd/worker`, tiap `SWEEPER_INTERVAL`) | `SELECT ... WHERE status = 'PENDING_PAYMENT' AND pay_before < now FOR UPDATE OF o SKIP LOCKED`, update `EXPIRED`, commit; lalu `release_once.lua` dengan marker `released:{reservation_id}` mengembalikan `qty` ke `stock:{category_id}` tepat sekali | `EXPIRED` |
+| `PENDING_PAYMENT` | Webhook `PAID` | Dalam satu transaksi: `sold = sold + qty WHERE sold + qty <= quota`, update `PAID` + `paid_at`. Redis tidak berubah (stok yang ditahan berubah menjadi terjual) | `PAID` |
+| `PENDING_PAYMENT` | Webhook `PAID`, tetapi `sold + qty > quota` | Hanya mungkin bila Redis pernah over-alokasi (C9). Tidak ada yang dijual; `payment_ref` disimpan, log `ERROR`, outcome `REFUND_REQUIRED`. Order tetap menunggu dan akhirnya `EXPIRED` | `PENDING_PAYMENT` |
+| `PENDING_PAYMENT` | Webhook `FAILED` | Update `FAILED`, commit; lalu `release_once.lua` (`released:{reservation_id}`) mengembalikan stok tepat sekali | `FAILED` |
+| `EXPIRED` | Webhook `PAID` (terlambat) | Update `PAID_AFTER_EXPIRY` + `paid_at`; `sold` dan Redis tidak berubah; log `WARN` untuk refund | `PAID_AFTER_EXPIRY` |
+| `FAILED` | Webhook `PAID` | Tidak berubah; log `ERROR`, outcome `REFUND_REQUIRED` | `FAILED` |
+| `PAID` / `PAID_AFTER_EXPIRY` / `FAILED` / `EXPIRED` | Webhook lain (`FAILED` setelah `PAID`, `PAID` kedua, `FAILED` setelah `EXPIRED`, dst.) | Tidak berubah; outcome `IGNORED` | *(unchanged)* |
+
+**Pemrosesan webhook (`POST /v1/webhooks/payment`, `internal/order/webhook*.go`).** Tidak memakai JWT maupun
+`Idempotency-Key`; autentikasinya HMAC.
+
+1. Body dibaca mentah (maks 64 KiB → `413`), `X-Signature` diverifikasi atas body itu dengan `hmac.Equal`, dan
+   `X-Timestamp` harus dalam ±5 menit. Gagal → `401 INVALID_SIGNATURE` tanpa detail; alasannya hanya di log `WARN`.
+2. Payload divalidasi (`event_id`, `payment_ref` ≤ 128 karakter, `order_id` UUID, `status` `PAID|FAILED`,
+   `amount > 0`). Gagal → `400 INVALID_PAYLOAD`, tidak ada yang dicatat.
+3. Satu transaksi: `INSERT processed_webhooks ... ON CONFLICT (event_id) DO NOTHING`. Nol baris → sudah diproses,
+   jawab `200 {"status":"duplicate"}`. Delivery paralel dengan `event_id` sama menunggu insert pertama lalu konflik.
+4. Order dikunci `FOR UPDATE OF o` lewat `payment_ref`; bila belum tersimpan (webhook lebih cepat daripada checkout,
+   C5), lewat `order_id` yang ditandatangani.
+5. Payload tetap dicocokkan dengan database walau bertanda tangan: `order_id`, `payment_ref`, dan `amount` harus sama
+   dengan order. Beda → outcome `MISMATCH` (log `ERROR`), order tidak berubah. Order tidak ada → `UNKNOWN_ORDER`.
+6. Transisi sesuai tabel di atas, outcome disimpan di `processed_webhooks.outcome`, commit. Stok untuk `FAILED`
+   dikembalikan ke Redis setelah commit; kegagalan Redis hanya di-log dan diperbaiki rekonsiliasi (`W3-05`).
+7. Semua hasil yang ter-commit dijawab `200 {"event_id","status":"processed","outcome"}` agar gateway berhenti
+   retry. Error database → `500`, tidak ada yang ter-commit, gateway mengirim ulang.
+
+Checkout yang kalah cepat dari webhook (C5) memeriksa ulang order: bila `payment_ref`-nya sama dengan intent, checkout
+mengembalikan order itu (status bisa sudah `PAID`), bukan `409`.
 
 ---
 
@@ -130,6 +163,30 @@ sequenceDiagram
         Sweeper->>PG: UPDATE status='EXPIRED'; COMMIT
         Sweeper->>Redis: EVALSHA release_once.lua (stock:{cat}, released:{reservation_id}, qty, quota)
     end
+
+    Note over GW,Redis: Alur 5: Webhook pembayaran (Implemented W3-04)
+    GW->>API: POST /v1/webhooks/payment (X-Timestamp, X-Signature, raw body)
+    API->>API: Verifikasi HMAC + timestamp ±5 menit (gagal → 401)
+    API->>PG: BEGIN; INSERT processed_webhooks ON CONFLICT (event_id) DO NOTHING
+    alt event_id sudah ada
+        API->>PG: COMMIT
+        API-->>GW: 200 {"status":"duplicate"}
+    else Event baru
+        API->>PG: SELECT order FOR UPDATE OF o (payment_ref, fallback order_id)
+        alt PENDING_PAYMENT + PAID
+            API->>PG: UPDATE ticket_categories SET sold = sold + qty WHERE sold + qty <= quota
+            API->>PG: UPDATE orders SET status='PAID', paid_at
+        else PENDING_PAYMENT + FAILED
+            API->>PG: UPDATE orders SET status='FAILED'
+        else EXPIRED + PAID
+            API->>PG: UPDATE orders SET status='PAID_AFTER_EXPIRY', paid_at
+        end
+        API->>PG: UPDATE processed_webhooks SET outcome; COMMIT
+        opt FAILED
+            API->>Redis: EVALSHA release_once.lua (stock:{cat}, released:{reservation_id}, qty, quota)
+        end
+        API-->>GW: 200 {"status":"processed","outcome"}
+    end
 ```
 
 ---
@@ -140,8 +197,8 @@ sequenceDiagram
 |---|---|---|---|
 | 1 | **Double klik / spam paralel dari user yang sama** | Redis lock `SET lock:resv:{user}:{event} <token> NX PX 5000` (compare-and-delete) + partial unique index DB `uq_reservations_user_event_held` menjamin hanya 1 reservasi `HELD` berhasil; request lain mendapat `409`. | `[x]` `TestConcurrentSameUser50GoroutinesOnlyOneSucceeds` (`RIZ-17`, `RIZ-19`) |
 | 2 | **TTL habis tepat saat user checkout** | Checkout (`W3-02`) mengunci baris reservasi `FOR UPDATE` dan mengecek ulang `status = 'HELD' AND expires_at > now` di bawah lock; sweeper memakai `SKIP LOCKED` sehingga melewati baris yang sedang di-checkout. Siapa pun yang mengunci lebih dulu menang: checkout → `CONVERTED`, atau sweeper → `EXPIRED` dan checkout mendapat `410`. | `[x]` `TestIntegrationCheckoutVsSweeperRaceExactlyOneWins`, `TestIntegrationCheckoutRaceDeterministicOrderings` (`RIZ-22`); e2e di `W3-06` (planned) |
-| 3 | **Webhook pembayaran dobel** | Update status order bersifat idempoten memakai `payment_ref UNIQUE` dan cek state `PENDING_PAYMENT -> PAID` (`W3-04`). | `[ ]` `W3-06` (planned) |
-| 4 | **Webhook pembayaran datang terlambat (setelah expired)** | Order sudah berstatus `EXPIRED`; webhook terlambat tidak boleh mengubahnya jadi `PAID` dan harus dicatat untuk refund/rekonsiliasi (`W3-04`). | `[ ]` `W3-06` (planned) |
+| 3 | **Webhook pembayaran dobel** | `processed_webhooks.event_id` PRIMARY KEY di transaksi yang sama dengan perubahan order: delivery kedua (berurutan maupun paralel) mendapat `200 duplicate` tanpa efek. Event berbeda untuk order yang sudah final tidak mengubah apa pun karena transisi dicek dari state order di bawah `FOR UPDATE` (`W3-04`). | `[x]` `TestIntegrationWebhookSameEventFiveTimesPaysOnce`, `TestIntegrationWebhookParallelDuplicatesSellExactlyOnce` (10 goroutine × 3 ronde), `TestIntegrationWebhookOutOfOrderEvents` (`RIZ-24`); e2e di `W3-06` (planned) |
+| 4 | **Webhook pembayaran datang terlambat (setelah expired)** | Order `EXPIRED` (stok sudah kembali) + webhook `PAID` → `PAID_AFTER_EXPIRY` dengan `paid_at`, `sold` dan Redis tidak berubah sehingga tidak oversell; log `WARN` untuk refund. Balapan dengan sweeper: siapa yang mengunci order lebih dulu menang, keduanya konsisten (`W3-04`). | `[x]` `TestIntegrationWebhookPaidAfterExpiryIsFlaggedWithoutOverselling`, `TestIntegrationWebhookVsExpirySweeperRace`, `TestIntegrationSweeperSkipsOrderLockedByWebhook` (`RIZ-24`); e2e di `W3-06` (planned) |
 | 5 | **Redis restart / key stok hilang (`-2`)** | `reserve.lua` mengembalikan `-2` (`ErrStockNotInitialized`); aplikasi melakukan warm-up `SET stock:{id} (quota - sold) NX` saat startup dan dapat melakukan re-sync/rekonsiliasi dari PostgreSQL (`W1-06`, `W3-05`). | `[x]` `TestReservationServiceEdgeCasesTableDriven/lazy_warmup_on_missing_redis_stock_key_succeeds` (`RIZ-16`, `RIZ-19`) |
 | 6 | **Worker / sweeper mati setelah commit DB tapi sebelum release Redis** | Commit DB dilakukan lebih dulu (sehingga tidak pernah ada stok dirilis tanpa status `EXPIRED`); release di Redis menggunakan Lua idempoten dengan marker `released:{resv_id}` (`SET NX` + TTL) sehingga retry/rekonsiliasi tidak menyebabkan double release. | `[x]` `TestSweeperSweepOnceDoesNotReleaseStockOnDBCommitError`, `TestConcurrentCancelAndSweepNoDoubleRelease` (`RIZ-18`, `RIZ-19`, `RIZ-20`) |
 | 7 | **User meminta qty > batas per user (`qty > 4`) atau `qty <= 0`** | Ditolak di validasi input & domain service dengan `422 Unprocessable Entity` sebelum menyentuh Redis maupun PostgreSQL. | `[x]` `TestServiceReserveTableDriven`, `TestReservationHandlerHTTP` (`RIZ-17`, `RIZ-19`) |
@@ -149,5 +206,10 @@ sequenceDiagram
 | 9 | **Insert PostgreSQL gagal setelah stok Redis terpotong** | Compensating action langsung memanggil `StockStore.Release` (dengan cap `<= quota`) agar stok tidak bocor. Kegagalan kompensasi dicatat di error log terstruktur untuk rekonsiliasi. | `[x]` `TestServiceReserveCompensatesRedisOnDBError`, `TestReservationServiceEdgeCasesTableDriven` (`RIZ-17`, `RIZ-19`) |
 | 10 | **Dua instance sweeper berjalan bersamaan** | Query sweeper memakai `FOR UPDATE SKIP LOCKED` agar tiap baris expired hanya diklaim 1 worker, ditambah guard idempoten `released:{resv_id}` di Lua untuk mencegah double increment stok. | `[x]` `TestIntegrationSweeperTwoParallelInstances200Expired` (`RIZ-18`, `RIZ-20`) |
 | 11 | **Checkout dobel (double submit / key berbeda / paralel)** | Key sama → middleware idempotency (`W3-01`) me-replay respons; key berbeda → reservasi sudah `CONVERTED` di bawah lock → `409 ORDER_ALREADY_EXISTS`; `orders.reservation_id UNIQUE` menjadi pertahanan terakhir. | `[x]` `TestIntegrationCheckoutParallelDifferentKeysCreateOneOrder`, `TestIntegrationCheckoutSameKeyIsReplayedNotRepeated`, `TestCheckoutConcurrentDifferentKeysProduceExactlyOneOrder` (`RIZ-22`) |
-| 12 | **Payment gateway mati / timeout setelah order di-commit** | HTTP client ber-timeout (`PAYMENT_TIMEOUT`) dipanggil setelah commit; API membalas `502` sehingga key idempotency dilepas; retry dengan key yang sama melanjutkan order yang sama (`checkout_key`), key lain tetap `409`. Bila tidak pernah dibayar, order kedaluwarsa dan stok kembali. Retry paralel dengan key yang sama: satu dieksekusi, sisanya `409 IDEMPOTENCY_IN_PROGRESS`. Proses crash setelah commit: key tertahan `IN_PROGRESS` sampai `IDEMPOTENCY_LOCK_TIMEOUT`, lalu retry dengan payload sama mengambil alih key dan melanjutkan order; request "zombie" dengan token lama tidak bisa menimpa hasilnya. Timeout dengan hasil tak diketahui: intent dikirim dengan `Idempotency-Key: <order_id>` sehingga retry mendapat `payment_ref` yang sama — **asalkan gateway menghormati header itu** (lihat C6 di matrix W3). | `[x]` `TestIntegrationCheckoutGatewayDownThenSameKeyResumes`, `TestCheckoutPaymentFailureKeepsOrderAndSameKeyResumes`, `TestIntegrationAudit502IsNotStoredAndSameKeyRetryResumesSameOrder`, `TestIntegrationAuditConcurrentSameKeyRetriesAfter502`, `TestIntegrationAuditCrashAfterCommitRecoversWithSameKey`, `TestIntegrationAuditGatewayTimeoutWithUnknownOutcomeConverges` (`RIZ-22`) |
+| 12 | **Payment gateway mati / timeout setelah order di-commit** | HTTP client ber-timeout (`PAYMENT_TIMEOUT`) dipanggil setelah commit; API membalas `502` sehingga key idempotency dilepas; retry dengan key yang sama melanjutkan order yang sama (`checkout_key`), key lain tetap `409`. Bila tidak pernah dibayar, order kedaluwarsa dan stok kembali. Retry paralel dengan key yang sama: satu dieksekusi, sisanya `409 IDEMPOTENCY_IN_PROGRESS`. Proses crash setelah commit: key tertahan `IN_PROGRESS` sampai `IDEMPOTENCY_LOCK_TIMEOUT`, lalu retry dengan payload sama mengambil alih key dan melanjutkan order; request "zombie" dengan token lama tidak bisa menimpa hasilnya. Timeout dengan hasil tak diketahui: intent dikirim dengan `Idempotency-Key: <order_id>` sehingga retry mendapat `payment_ref` yang sama; simulator menghormati header itu (keputusan C6, `RIZ-23`). | `[x]` `TestIntegrationCheckoutGatewayDownThenSameKeyResumes`, `TestCheckoutPaymentFailureKeepsOrderAndSameKeyResumes`, `TestIntegrationAudit502IsNotStoredAndSameKeyRetryResumesSameOrder`, `TestIntegrationAuditConcurrentSameKeyRetriesAfter502`, `TestIntegrationAuditCrashAfterCommitRecoversWithSameKey`, `TestIntegrationAuditGatewayTimeoutWithUnknownOutcomeConverges` (`RIZ-22`) |
 | 13 | **Order tidak dibayar sampai `pay_before`** | Order expiry sweeper (`FOR UPDATE OF o SKIP LOCKED`) → `EXPIRED`, commit, lalu `release_once.lua` dengan marker `released:{reservation_id}` sehingga dua worker paralel tidak mengembalikan stok dua kali. | `[x]` `TestIntegrationExpirySweeperExpiresUnpaidOrderAndReturnsStockOnce` (`RIZ-22`) |
+| 14 | **Webhook palsu, diubah, atau di-replay lama** | HMAC-SHA256 atas raw body, `hmac.Equal`, timestamp ±5 menit; ditolak `401` tanpa menyentuh database. Replay dalam jendela 5 menit ditangani dedup `event_id` (#3). | `[x]` `TestIntegrationWebhookBadSignatureOrStaleTimestampIs401`, `TestWebhookHandlerRejectsUnsignedRequests` (`RIZ-24`) |
+| 15 | **Webhook pembayaran gagal** | `FAILED` → order `FAILED`, lalu `release_once.lua` mengembalikan stok tepat sekali; event `FAILED` lain untuk order yang sama `IGNORED`. | `[x]` `TestIntegrationWebhookFailedReturnsStockOnce` (`RIZ-24`) |
+| 16 | **Webhook datang sebelum checkout menyimpan `payment_ref`** (C5) | Order dicari lewat `order_id` bertanda tangan, `payment_ref` ditempel oleh webhook; checkout lalu mengembalikan order yang sudah `PAID`, bukan `409`. | `[x]` `TestIntegrationWebhookBeforePaymentRefIsStored`, `TestCheckoutWhenWebhookAlreadySettledTheOrder` (`RIZ-24`) |
+| 17 | **Payload bertanda tangan tetapi tidak cocok dengan order** | `amount`, `order_id`, atau `payment_ref` beda → outcome `MISMATCH`, order tidak berubah; order tidak dikenal → `UNKNOWN_ORDER`. Keduanya tetap `200` dan tercatat untuk audit. | `[x]` `TestIntegrationWebhookMismatchAndUnknownOrder` (`RIZ-24`) |
+| 18 | **`PAID` akan melampaui kuota** (Redis pernah over-alokasi, C9) | `sold = sold + qty WHERE sold + qty <= quota`; 0 baris → tidak ada penjualan, outcome `REFUND_REQUIRED`, log `ERROR`. `chk_ticket_categories_sold_bounds` tetap pertahanan terakhir. | `[x]` `TestIntegrationWebhookQuotaGuardNeverOversells`, `TestPaymentWebhookQuotaGuard` (`RIZ-24`) |

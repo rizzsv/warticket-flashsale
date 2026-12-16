@@ -60,6 +60,7 @@ erDiagram
         int version
         timestamptz pay_before
         text checkout_key
+        timestamptz paid_at
         timestamptz created_at
         timestamptz updated_at
     }
@@ -85,6 +86,15 @@ erDiagram
         timestamptz created_at
     }
 
+    processed_webhooks {
+        text event_id PK
+        text payment_ref
+        uuid order_id
+        text event_status
+        text outcome
+        timestamptz received_at
+    }
+
     outbox_events {
         uuid id PK
         text aggregate_type
@@ -104,6 +114,7 @@ erDiagram
     orders ||--o{ order_items : "contains"
     ticket_categories ||--o{ order_items : "references"
     users ||--o{ idempotency_keys : "scopes"
+    orders ||--o{ processed_webhooks : "audited_by (tanpa FK)"
 ```
 
 ## Keputusan Desain Skema
@@ -127,3 +138,5 @@ erDiagram
    Primary key `(user_id, key)` menjadi satu-satunya penjamin atomisitas klaim key; kolom `status` (`IN_PROGRESS`/`COMPLETED`), `lock_token` (kepemilikan), dan `locked_at` (deteksi stale) mendukung pemulihan setelah proses mati, sedangkan `response_body BYTEA` menyimpan respons byte-identik untuk replay. Detail pola ada di [design/idempotency.md](design/idempotency.md).
 8. **Checkout & batas bayar (`orders.pay_before`, `orders.checkout_key`, migrasi `000004`):**
    `pay_before` adalah batas bayar order `PENDING_PAYMENT` (default `created_at + 15 menit`, `ORDER_PAYMENT_TTL`); setelah lewat, worker mengubah order menjadi `EXPIRED` dan mengembalikan stok ke Redis tepat sekali. `checkout_key` menyimpan `Idempotency-Key` request checkout yang membuat order, sehingga retry dengan key yang sama dapat melanjutkan order yang payment intent-nya gagal dibuat, sementara key berbeda selalu ditolak `409`. Partial index `idx_orders_pending_pay_before ON orders (pay_before) WHERE status = 'PENDING_PAYMENT'` mendukung query sweeper order `FOR UPDATE SKIP LOCKED`. Rollback `000004` hanya menghapus kedua kolom dan index; baris order tetap ada.
+9. **Webhook pembayaran (`processed_webhooks`, `orders.paid_at`, status `PAID_AFTER_EXPIRY`, migrasi `000005`):**
+   `processed_webhooks.event_id` PRIMARY KEY adalah gerbang dedup: baris dimasukkan dengan `ON CONFLICT DO NOTHING` di transaksi yang sama dengan perubahan order dan `sold`, sehingga satu event diterapkan tepat sekali walau dikirim berulang atau paralel. `outcome` (`PAID`, `FAILED`, `PAID_AFTER_EXPIRY`, `REFUND_REQUIRED`, `IGNORED`, `MISMATCH`, `UNKNOWN_ORDER`) mencatat hasilnya untuk audit dan refund. `order_id` sengaja **bukan** foreign key agar event untuk order yang tidak dikenal tetap tercatat; index `idx_processed_webhooks_order_id` mendukung pencarian per order. `orders.paid_at` diisi saat `PAID`/`PAID_AFTER_EXPIRY` (dari `paid_at` gateway, atau waktu proses). `PAID_AFTER_EXPIRY` menandai pembayaran yang datang setelah order `EXPIRED` dan stoknya kembali: tidak ada tiket yang dijual, refund diperlukan. Rollback `000005` memulihkan constraint status lama **lebih dulu**, sehingga gagal (tanpa mengubah apa pun) selama masih ada order `PAID_AFTER_EXPIRY`; order itu perlu keputusan refund sebelum rollback.

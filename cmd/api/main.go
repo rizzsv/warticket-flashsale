@@ -24,6 +24,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/webhooksig"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
 )
@@ -39,6 +40,11 @@ func run() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	// Checked before connecting to anything: the API must not serve without a way to verify payment webhooks.
+	webhookSigner, err := webhooksig.NewSigner(cfg.PaymentWebhookSecret, webhooksig.DefaultTolerance)
+	if err != nil {
+		return fmt.Errorf("PAYMENT_WEBHOOK_SECRET: %w", err)
 	}
 
 	log := logger.New("warticket-api", cfg.AppEnv, cfg.LogLevel, cfg.EffectiveLogFormat())
@@ -133,12 +139,16 @@ func run() error {
 	}, log)
 	orderHandler := order.NewHandler(checkoutSvc, log)
 
+	webhookSvc := order.NewPaymentWebhookService(order.NewPaymentRepository(pgPool), pgPool, stockStore, log)
+	webhookHandler := order.NewWebhookHandler(webhookSvc, webhookSigner, log)
+
 	requireAuth := auth.RequireAuth(tokenMgr, log)
 	router := httpserver.NewRouter(cfg, log, readiness, func(r chi.Router) {
 		authHandler.RegisterRoutes(r)
 		catalogHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
 		resvHandler.RegisterRoutes(r, requireAuth)
 		orderHandler.RegisterRoutes(r, requireAuth, idem.Handler)
+		webhookHandler.RegisterRoutes(r)
 	})
 	srv := httpserver.NewServer(cfg.HTTPAddr(), router)
 

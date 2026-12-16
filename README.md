@@ -7,7 +7,7 @@
 
 Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ribuan pengguna yang memperebutkan stok terbatas secara bersamaan. Sistem dirancang untuk mencegah **overselling** (stok terjual melebihi kuota), mencegah **double charge** saat terjadi retry atau duplikasi pembayaran, dan memastikan **tidak ada event transaksi yang hilang** saat proses gagal.
 
-> **Status saat ini — Phase W1–2 (Katalog & Reservasi) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). **W3 (berjalan):** middleware `Idempotency-Key` (`RIZ-21`) `POST /v1/checkout` transaksional (`RIZ-22`: reservasi `HELD` → order `PENDING_PAYMENT` dalam satu transaksi, payment intent diminta setelah commit, order kedaluwarsa dikembalikan stoknya oleh worker), dan payment gateway simulator `cmd/paysim` (`RIZ-23`: webhook bertanda tangan HMAC-SHA256, mode chaos, intent idempoten per `Idempotency-Key`). Webhook pembayaran, rekonsiliasi stok, dan e2e (sisa W3), RabbitMQ/outbox relay (W4), waiting room/load test (W5), dan CI/CD (W6) belum diimplementasikan.
+> **Status saat ini — Phase W1–2 (Katalog & Reservasi) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). **W3 (berjalan):** middleware `Idempotency-Key` (`RIZ-21`) `POST /v1/checkout` transaksional (`RIZ-22`: reservasi `HELD` → order `PENDING_PAYMENT` dalam satu transaksi, payment intent diminta setelah commit, order kedaluwarsa dikembalikan stoknya oleh worker), payment gateway simulator `cmd/paysim` (`RIZ-23`: webhook bertanda tangan HMAC-SHA256, mode chaos, intent idempoten per `Idempotency-Key`), dan webhook pembayaran `POST /v1/webhooks/payment` (`RIZ-24`: verifikasi HMAC atas raw body, dedup `event_id`, `PAID` menaikkan `sold` tepat sekali, `FAILED` mengembalikan stok, pembayaran terlambat → `PAID_AFTER_EXPIRY`). Rekonsiliasi stok dan e2e (sisa W3), RabbitMQ/outbox relay (W4), waiting room/load test (W5), dan CI/CD (W6) belum diimplementasikan.
 
 ---
 
@@ -100,7 +100,7 @@ flowchart LR
 │       └── 001-monolith-modular-dan-stack.md
 ├── internal/
 │   ├── catalog/                # Domain katalog (placeholder doc.go, W1)
-│   ├── order/                  # Checkout transaksional, order expiry sweeper (W3)
+│   ├── order/                  # Checkout transaksional, webhook pembayaran, order expiry sweeper (W3)
 │   │   └── payment/            # Client HTTP payment gateway (timeout, tanpa DefaultClient)
 │   ├── paysim/                 # Intent store (idempoten), dispatcher webhook (retry, chaos)
 │   ├── reservation/            # Domain reservasi (placeholder doc.go, W1-2)
@@ -192,7 +192,7 @@ Daftar variabel di `.env.example`:
 | `PAYMENT_BASE_URL` | `http://localhost:8090` | Default | Base URL payment gateway (payment simulator `W3-03`). |
 | `PAYMENT_CALLBACK_URL` | `http://host.docker.internal:8082/v1/webhooks/payment` | Default kode `http://localhost:8082/...` | URL webhook yang dikirim ke gateway saat membuat payment intent. `host.docker.internal` dipakai karena simulator berjalan di container; pakai `localhost` bila simulator dijalankan dengan `make run-paysim`. |
 | `PAYMENT_TIMEOUT` | `5s` | Default `5s` | Timeout total tiap panggilan ke gateway (checkout tidak menunggu selamanya). |
-| `PAYMENT_WEBHOOK_SECRET` | `dev-only-paysim-...` | **Wajib** untuk simulator, ≥ 32 byte | Secret HMAC bersama simulator dan API. Ganti di luar dev; tidak pernah di-log. |
+| `PAYMENT_WEBHOOK_SECRET` | `dev-only-paysim-...` | **Wajib** untuk API dan simulator, ≥ 32 byte | Secret HMAC bersama simulator dan API (API menolak start bila kosong/terlalu pendek). Ganti di luar dev; tidak pernah di-log. |
 | `PAYSIM_PORT`, `AUTO_PAY`, `DUPLICATE_RATE`, `FAIL_RATE`, `DELAY_MAX`, `WEBHOOK_MAX_ATTEMPTS` | `8090`, `false`, `0.1`, `0`, `3s`, `5` | Default | Konfigurasi simulator; lihat [Payment Gateway Simulator](#payment-gateway-simulator-paysim). |
 
 ---
@@ -272,6 +272,13 @@ Penerima wajib memverifikasi dari **raw body**, memakai `hmac.Equal`, dan menola
 (`internal/platform/webhooksig`). Respons non-2xx atau error jaringan di-retry sampai `WEBHOOK_MAX_ATTEMPTS` kali dengan
 backoff eksponensial (`WEBHOOK_BACKOFF` × 2ⁿ, maks 30 detik). Setiap percobaan ditandatangani ulang dengan timestamp baru;
 body dan `event_id` tidak berubah.
+
+**Penerima di API (`RIZ-24`).** `POST /v1/webhooks/payment` memverifikasi tanda tangan (gagal → `401`), mencatat
+`event_id` di `processed_webhooks` (delivery ulang → `200 {"status":"duplicate"}`), lalu menerapkan event dalam satu
+transaksi: `PAID` → order `PAID` dan `sold += qty` tepat sekali; `FAILED` → order `FAILED` dan stok kembali ke Redis;
+`PAID` untuk order yang sudah `EXPIRED` → `PAID_AFTER_EXPIRY` (refund, tanpa menjual tiket). Payload yang tidak cocok
+dengan order (amount, order, `payment_ref`) tidak mengubah apa pun. Tabel transisi lengkap:
+[`docs/design/reservation-flow.md`](docs/design/reservation-flow.md#2-order-state-machine).
 
 | Mode chaos | Default | Efek |
 |---|---|---|
@@ -357,7 +364,7 @@ Pre-commit hook di `.githooks/pre-commit` berjalan otomatis saat `git commit` (s
 - **Roadmap Milestone:**
   - **W0 · Setup & fondasi** *(Selesai)* — Repo, tooling, config, slog, graceful shutdown, Compose dev, migrasi awal, README, ADR-001.
   - **W1–2 · Katalog & reservasi** *(Selesai)* — Skema DB (`docs/database-schema.md`), repository `pgx`+`sqlc`+`WithTx`, katalog API, JWT auth, desain reservasi (`docs/design/reservation-flow.md`, `docs/adr/002-stok-atomik-di-redis.md`), stok atomik Redis Lua, API reservasi 10m hold, sweeper `cmd/worker`, unit test ≥ 70% (`-race`), Testcontainers integration suite.
-  - **W3 · Checkout idempotent & pembayaran** *(Berjalan)* — Idempotency-Key (`docs/design/idempotency.md`) checkout transaksional `POST /v1/checkout`, dan payment simulator `cmd/paysim` selesai; webhook HMAC, rekonsiliasi stok, dan e2e menyusul. Jejak requirement: `docs/engineering/W3-REQUIREMENTS-MATRIX.md`.
+  - **W3 · Checkout idempotent & pembayaran** *(Berjalan)* — Idempotency-Key (`docs/design/idempotency.md`) checkout transaksional `POST /v1/checkout`, payment simulator `cmd/paysim`, dan webhook pembayaran `POST /v1/webhooks/payment` selesai; rekonsiliasi stok dan e2e menyusul. Jejak requirement: `docs/engineering/W3-REQUIREMENTS-MATRIX.md`.
   - **W4 · Queue, outbox, retry & DLQ** — RabbitMQ, outbox relay, worker e-tiket & rekap.
   - **W5 · Waiting room, rate limit & load test** — Waiting room, token bucket, k6 load test 5.000 VU.
   - **W6 · Docker, CI/CD & dokumentasi** — Multi-stage Dockerfile, GitHub Actions CI, OpenAPI/Swagger, rilis v1.0.0.

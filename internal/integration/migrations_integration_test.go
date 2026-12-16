@@ -15,8 +15,9 @@ import (
 )
 
 // TestIntegrationMigrationsRollBackAndReapply runs on its own fresh PostgreSQL container (the shared stack is
-// left untouched). It steps every migration down to version 0 and back up, and checks that 000004 keeps
-// existing orders on rollback and backfills pay_before on re-apply.
+// left untouched). It steps every migration down to version 0 and back up, checks that 000004 keeps existing
+// orders on rollback and backfills pay_before on re-apply, and that 000005 refuses to roll back over an order
+// that still needs a refund decision (PAID_AFTER_EXPIRY) without changing anything.
 func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -42,8 +43,8 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	})
 
 	latest, dirty, err := m.Version()
-	if err != nil || dirty || latest < 4 {
-		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 4", latest, dirty, err)
+	if err != nil || dirty || latest < 5 {
+		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 5", latest, dirty, err)
 	}
 
 	columnExists := func(table, column string) bool {
@@ -86,6 +87,53 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 		}
 	}
 
+	tableExists := func(table string) bool {
+		t.Helper()
+		var ok bool
+		if err := pg.Pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	// 000005: a late payment under the latest schema blocks rollback, and the failed rollback changes nothing.
+	stepTo(5)
+	if _, err := pg.Pool.Exec(ctx, `UPDATE orders SET status = 'PAID_AFTER_EXPIRY', paid_at = now() WHERE id = $1`, orderID); err != nil {
+		t.Fatalf("000005 must allow PAID_AFTER_EXPIRY: %v", err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `INSERT INTO processed_webhooks (event_id, payment_ref, order_id, event_status, outcome)
+		VALUES ('evt_m', 'pay_m', $1, 'PAID', 'PAID_AFTER_EXPIRY')`, orderID); err != nil {
+		t.Fatalf("insert processed webhook: %v", err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `INSERT INTO processed_webhooks (event_id, payment_ref, order_id, event_status, outcome)
+		VALUES ('evt_bad', 'pay_m', $1, 'PAID', 'SOMETHING')`, orderID); err == nil {
+		t.Fatal("unknown outcome must violate chk_processed_webhooks_outcome")
+	}
+	if err := m.Migrate(4); err == nil {
+		t.Fatal("000005 down must refuse while an order is PAID_AFTER_EXPIRY")
+	}
+	if !tableExists("processed_webhooks") || !columnExists("orders", "paid_at") {
+		t.Fatal("a refused 000005 rollback must leave the schema unchanged")
+	}
+	// The operator resolves the refund, clears the failed attempt and retries.
+	if _, err := pg.Pool.Exec(ctx, `UPDATE orders SET status = 'EXPIRED' WHERE id = $1`, orderID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Force(5); err != nil {
+		t.Fatal(err)
+	}
+	stepTo(4)
+	if tableExists("processed_webhooks") || columnExists("orders", "paid_at") {
+		t.Fatal("000005 down must drop processed_webhooks and paid_at")
+	}
+	if _, err := pg.Pool.Exec(ctx, `UPDATE orders SET status = 'PAID_AFTER_EXPIRY' WHERE id = $1`, orderID); err == nil {
+		t.Fatal("at 000004 PAID_AFTER_EXPIRY must be rejected again")
+	}
+	stepTo(5)
+	if !tableExists("processed_webhooks") || !columnExists("orders", "paid_at") {
+		t.Fatal("000005 re-apply must recreate processed_webhooks and paid_at")
+	}
+
 	stepTo(3)
 	if columnExists("orders", "pay_before") || columnExists("orders", "checkout_key") {
 		t.Fatal("000004 down must drop pay_before and checkout_key")
@@ -115,8 +163,9 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 		t.Fatal("orders table must not exist at version 0")
 	}
 	stepTo(latest)
-	if !columnExists("orders", "pay_before") || !columnExists("orders", "checkout_key") {
-		t.Fatal("latest schema must contain pay_before and checkout_key")
+	if !columnExists("orders", "pay_before") || !columnExists("orders", "checkout_key") ||
+		!columnExists("orders", "paid_at") || !tableExists("processed_webhooks") {
+		t.Fatal("latest schema must contain pay_before, checkout_key, paid_at and processed_webhooks")
 	}
 	if v, dirty, err := m.Version(); err != nil || dirty || v != latest {
 		t.Fatalf("final version=%d dirty=%v err=%v, want %d", v, dirty, err, latest)

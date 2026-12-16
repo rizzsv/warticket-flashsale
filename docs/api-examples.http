@@ -89,3 +89,27 @@ Idempotency-Key: 6f1c2f9e-3a52-4f8e-9a4f-1b2c3d4e5f60
 #   "payment_ref": "<PAYMENT_REF>",
 #   "pay_before": "2026-12-16T10:15:00Z"
 # }
+
+### Pay through the simulator (W3-03), which then calls the webhook below
+POST http://localhost:8090/intents/<PAYMENT_REF>/pay?result=success
+
+### Payment webhook (W3-04): called by the payment gateway, not by users
+# No JWT and no Idempotency-Key: the request is authenticated by HMAC-SHA256 over the RAW body.
+#   X-Timestamp: Unix seconds, must be within +/- 5 minutes of the server clock
+#   X-Signature: hex(hmac_sha256(PAYMENT_WEBHOOK_SECRET, X-Timestamp + "." + body))
+# A hand-written request needs a fresh signature, e.g.:
+#   ts=$(date +%s); body='{"event_id":"evt_1",...}'
+#   sig=$(printf '%s.%s' "$ts" "$body" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" -hex | cut -d' ' -f2)
+# Responses: 200 processed (with outcome) or duplicate (event_id already processed),
+# 400 INVALID_PAYLOAD, 401 INVALID_SIGNATURE (no reason given), 413 body > 64 KiB, 500 (gateway retries).
+# Outcomes: PAID, FAILED, PAID_AFTER_EXPIRY, REFUND_REQUIRED, IGNORED, MISMATCH, UNKNOWN_ORDER.
+POST http://localhost:8082/v1/webhooks/payment
+Content-Type: application/json
+X-Timestamp: <UNIX_SECONDS>
+X-Signature: <HEX_HMAC_SHA256>
+
+{"event_id":"evt_1","payment_ref":"<PAYMENT_REF>","order_id":"<ORDER_ID>","status":"PAID","amount":1500000,"paid_at":"2026-12-16T10:05:00Z"}
+
+# -> 200 OK
+# {"event_id":"evt_1","status":"processed","outcome":"PAID"}
+# Same event again -> 200 OK {"event_id":"evt_1","status":"duplicate"}

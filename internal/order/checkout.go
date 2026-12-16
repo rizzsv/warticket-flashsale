@@ -254,11 +254,25 @@ func (s *CheckoutService) attachPaymentIntent(ctx context.Context, ord Order) (O
 	updated, err := s.repo.SetPaymentRef(persistCtx, ord.ID, intent.PaymentRef)
 	if err != nil {
 		if errors.Is(err, ErrNotPending) {
-			return Order{}, ErrOrderNotPayable
+			return s.settledByWebhook(persistCtx, ord.ID, intent.PaymentRef)
 		}
 		return Order{}, fmt.Errorf("store payment ref: %w", err)
 	}
 	return updated, nil
+}
+
+// settledByWebhook handles the race where the payment webhook (W3-04) reached the order before checkout
+// stored the reference: the webhook attached the same reference and already moved the order on. That is a
+// successful checkout whose order is simply further along; any other state means the order is not payable.
+func (s *CheckoutService) settledByWebhook(ctx context.Context, orderID uuid.UUID, paymentRef string) (Order, error) {
+	current, err := s.repo.GetOrderByID(ctx, orderID)
+	if err != nil {
+		return Order{}, fmt.Errorf("reload order after payment ref conflict: %w", err)
+	}
+	if current.PaymentRef != nil && *current.PaymentRef == paymentRef {
+		return current, nil
+	}
+	return Order{}, ErrOrderNotPayable
 }
 
 func toCheckoutResult(o Order) CheckoutResult {

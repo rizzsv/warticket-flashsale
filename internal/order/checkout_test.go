@@ -383,3 +383,44 @@ func TestNewCheckoutServiceDefaults(t *testing.T) {
 		t.Fatal("error message must not be empty")
 	}
 }
+
+// Conflict C5: the payment webhook reaches the order before checkout stores the reference and moves it on.
+// Checkout must report that order (with its real status), not 409 ORDER_NOT_PAYABLE.
+func TestCheckoutWhenWebhookAlreadySettledTheOrder(t *testing.T) {
+	for _, settled := range []Status{StatusPaid, StatusFailed} {
+		t.Run(string(settled), func(t *testing.T) {
+			f := newCheckoutFixture(t)
+			f.payments.refForOrder = func(orderID uuid.UUID) string {
+				ref := "pay_" + orderID.String()
+				f.store.mu.Lock()
+				o := f.store.orders[orderID]
+				o.PaymentRef, o.Status = &ref, settled // what the webhook transaction committed
+				f.store.orders[orderID] = o
+				f.store.mu.Unlock()
+				return ref
+			}
+			res, err := f.checkout(uuid.NewString())
+			if err != nil {
+				t.Fatalf("checkout: %v", err)
+			}
+			if res.Status != settled || res.PaymentRef == nil || *res.PaymentRef != "pay_"+res.OrderID.String() {
+				t.Fatalf("result %+v, want status %s with the webhook's reference", res, settled)
+			}
+		})
+	}
+
+	// A different reference on the order is still a conflict.
+	f := newCheckoutFixture(t)
+	f.payments.refForOrder = func(orderID uuid.UUID) string {
+		other := "pay_other"
+		f.store.mu.Lock()
+		o := f.store.orders[orderID]
+		o.PaymentRef, o.Status = &other, StatusPaid
+		f.store.orders[orderID] = o
+		f.store.mu.Unlock()
+		return "pay_" + orderID.String()
+	}
+	if _, err := f.checkout(uuid.NewString()); !errors.Is(err, ErrOrderNotPayable) {
+		t.Fatalf("err = %v, want ErrOrderNotPayable", err)
+	}
+}

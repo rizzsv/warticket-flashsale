@@ -13,10 +13,31 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const attachPaymentRef = `-- name: AttachPaymentRef :execrows
+UPDATE orders
+SET payment_ref = $1,
+    updated_at  = now()
+WHERE id = $2
+  AND payment_ref IS NULL
+`
+
+type AttachPaymentRefParams struct {
+	PaymentRef pgtype.Text
+	ID         uuid.UUID
+}
+
+func (q *Queries) AttachPaymentRef(ctx context.Context, arg AttachPaymentRefParams) (int64, error) {
+	result, err := q.db.Exec(ctx, attachPaymentRef, arg.PaymentRef, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createOrder = `-- name: CreateOrder :one
 INSERT INTO orders (id, user_id, reservation_id, total_idr, status, pay_before, checkout_key)
 VALUES ($1, $2, $3, $4, 'PENDING_PAYMENT', $5, $6)
-RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key
+RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
 `
 
 type CreateOrderParams struct {
@@ -50,6 +71,7 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		&i.UpdatedAt,
 		&i.PayBefore,
 		&i.CheckoutKey,
+		&i.PaidAt,
 	)
 	return i, err
 }
@@ -107,7 +129,7 @@ func (q *Queries) GetCategoryPricing(ctx context.Context, id uuid.UUID) (GetCate
 }
 
 const getOrderByID = `-- name: GetOrderByID :one
-SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key
+SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
 FROM orders
 WHERE id = $1
 `
@@ -127,12 +149,13 @@ func (q *Queries) GetOrderByID(ctx context.Context, id uuid.UUID) (Order, error)
 		&i.UpdatedAt,
 		&i.PayBefore,
 		&i.CheckoutKey,
+		&i.PaidAt,
 	)
 	return i, err
 }
 
 const getOrderByReservationID = `-- name: GetOrderByReservationID :one
-SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key
+SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
 FROM orders
 WHERE reservation_id = $1
 `
@@ -152,8 +175,60 @@ func (q *Queries) GetOrderByReservationID(ctx context.Context, reservationID uui
 		&i.UpdatedAt,
 		&i.PayBefore,
 		&i.CheckoutKey,
+		&i.PaidAt,
 	)
 	return i, err
+}
+
+const incrementSoldWithinQuota = `-- name: IncrementSoldWithinQuota :execrows
+UPDATE ticket_categories
+SET sold       = sold + $1,
+    updated_at = now()
+WHERE id = $2
+  AND sold + $1 <= quota
+`
+
+type IncrementSoldWithinQuotaParams struct {
+	Qty int32
+	ID  uuid.UUID
+}
+
+// W3-04 step 5. The explicit quota predicate turns "would oversell" into 0 rows instead of an aborted
+// transaction; chk_ticket_categories_sold_bounds stays the last line of defence.
+func (q *Queries) IncrementSoldWithinQuota(ctx context.Context, arg IncrementSoldWithinQuotaParams) (int64, error) {
+	result, err := q.db.Exec(ctx, incrementSoldWithinQuota, arg.Qty, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertProcessedWebhook = `-- name: InsertProcessedWebhook :execrows
+INSERT INTO processed_webhooks (event_id, payment_ref, order_id, event_status)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (event_id) DO NOTHING
+`
+
+type InsertProcessedWebhookParams struct {
+	EventID     string
+	PaymentRef  string
+	OrderID     uuid.UUID
+	EventStatus string
+}
+
+// The deduplication gate (W3-04 step 2): 0 rows means this event_id was already processed (or is being
+// processed by a transaction that will commit first).
+func (q *Queries) InsertProcessedWebhook(ctx context.Context, arg InsertProcessedWebhookParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertProcessedWebhook,
+		arg.EventID,
+		arg.PaymentRef,
+		arg.OrderID,
+		arg.EventStatus,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listExpiredPendingOrdersForUpdate = `-- name: ListExpiredPendingOrdersForUpdate :many
@@ -205,6 +280,78 @@ func (q *Queries) ListExpiredPendingOrdersForUpdate(ctx context.Context, arg Lis
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockOrderForPaymentByID = `-- name: LockOrderForPaymentByID :one
+SELECT o.id, o.reservation_id, o.total_idr, o.status, o.payment_ref, r.category_id, r.qty, tc.quota
+FROM orders o
+JOIN reservations r ON r.id = o.reservation_id
+JOIN ticket_categories tc ON tc.id = r.category_id
+WHERE o.id = $1
+FOR UPDATE OF o
+`
+
+type LockOrderForPaymentByIDRow struct {
+	ID            uuid.UUID
+	ReservationID uuid.UUID
+	TotalIdr      int64
+	Status        string
+	PaymentRef    pgtype.Text
+	CategoryID    uuid.UUID
+	Qty           int32
+	Quota         int32
+}
+
+func (q *Queries) LockOrderForPaymentByID(ctx context.Context, id uuid.UUID) (LockOrderForPaymentByIDRow, error) {
+	row := q.db.QueryRow(ctx, lockOrderForPaymentByID, id)
+	var i LockOrderForPaymentByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.ReservationID,
+		&i.TotalIdr,
+		&i.Status,
+		&i.PaymentRef,
+		&i.CategoryID,
+		&i.Qty,
+		&i.Quota,
+	)
+	return i, err
+}
+
+const lockOrderForPaymentByRef = `-- name: LockOrderForPaymentByRef :one
+SELECT o.id, o.reservation_id, o.total_idr, o.status, o.payment_ref, r.category_id, r.qty, tc.quota
+FROM orders o
+JOIN reservations r ON r.id = o.reservation_id
+JOIN ticket_categories tc ON tc.id = r.category_id
+WHERE o.payment_ref = $1
+FOR UPDATE OF o
+`
+
+type LockOrderForPaymentByRefRow struct {
+	ID            uuid.UUID
+	ReservationID uuid.UUID
+	TotalIdr      int64
+	Status        string
+	PaymentRef    pgtype.Text
+	CategoryID    uuid.UUID
+	Qty           int32
+	Quota         int32
+}
+
+func (q *Queries) LockOrderForPaymentByRef(ctx context.Context, paymentRef pgtype.Text) (LockOrderForPaymentByRefRow, error) {
+	row := q.db.QueryRow(ctx, lockOrderForPaymentByRef, paymentRef)
+	var i LockOrderForPaymentByRefRow
+	err := row.Scan(
+		&i.ID,
+		&i.ReservationID,
+		&i.TotalIdr,
+		&i.Status,
+		&i.PaymentRef,
+		&i.CategoryID,
+		&i.Qty,
+		&i.Quota,
+	)
+	return i, err
 }
 
 const lockReservationForCheckout = `-- name: LockReservationForCheckout :one
@@ -287,7 +434,7 @@ SET payment_ref = $1,
 WHERE id = $2
   AND status = 'PENDING_PAYMENT'
   AND (payment_ref IS NULL OR payment_ref = $1)
-RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key
+RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
 `
 
 type SetOrderPaymentRefParams struct {
@@ -311,6 +458,61 @@ func (q *Queries) SetOrderPaymentRef(ctx context.Context, arg SetOrderPaymentRef
 		&i.UpdatedAt,
 		&i.PayBefore,
 		&i.CheckoutKey,
+		&i.PaidAt,
 	)
 	return i, err
+}
+
+const setProcessedWebhookOutcome = `-- name: SetProcessedWebhookOutcome :execrows
+UPDATE processed_webhooks
+SET outcome = $1
+WHERE event_id = $2
+`
+
+type SetProcessedWebhookOutcomeParams struct {
+	Outcome pgtype.Text
+	EventID string
+}
+
+func (q *Queries) SetProcessedWebhookOutcome(ctx context.Context, arg SetProcessedWebhookOutcomeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setProcessedWebhookOutcome, arg.Outcome, arg.EventID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const transitionOrderForPayment = `-- name: TransitionOrderForPayment :execrows
+UPDATE orders
+SET status      = $1,
+    payment_ref = $2,
+    paid_at     = $3,
+    version     = version + 1,
+    updated_at  = now()
+WHERE id = $4
+  AND status = $5
+`
+
+type TransitionOrderForPaymentParams struct {
+	ToStatus   string
+	PaymentRef pgtype.Text
+	PaidAt     pgtype.Timestamptz
+	ID         uuid.UUID
+	FromStatus string
+}
+
+// Moves a locked order from one status to another and records the gateway reference (attached here when the
+// webhook beat checkout to it) and the payment time.
+func (q *Queries) TransitionOrderForPayment(ctx context.Context, arg TransitionOrderForPaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, transitionOrderForPayment,
+		arg.ToStatus,
+		arg.PaymentRef,
+		arg.PaidAt,
+		arg.ID,
+		arg.FromStatus,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
