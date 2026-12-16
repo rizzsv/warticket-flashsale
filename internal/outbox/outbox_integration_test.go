@@ -18,21 +18,33 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/testutil"
 )
 
-var pg *testutil.PostgresEnv
+var (
+	pg     *testutil.PostgresEnv
+	broker *testutil.RabbitMQEnv
+)
 
 func TestMain(m *testing.M) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	env, err := testutil.StartPostgres(ctx)
-	cancel()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "start postgres: %v\n", err)
-		os.Exit(1)
+	if err == nil {
+		pg = env
+		broker, err = testutil.StartRabbitMQ(ctx)
 	}
-	pg = env
-	code := m.Run()
+	cancel()
+	code := 1
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "start containers: %v\n", err)
+	} else {
+		code = m.Run()
+	}
 	closeCtx, closeCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	if err := pg.Close(closeCtx); err != nil {
-		fmt.Fprintf(os.Stderr, "close postgres: %v\n", err)
+	if err := broker.Close(closeCtx); err != nil {
+		fmt.Fprintf(os.Stderr, "close rabbitmq: %v\n", err)
+	}
+	if pg != nil {
+		if err := pg.Close(closeCtx); err != nil {
+			fmt.Fprintf(os.Stderr, "close postgres: %v\n", err)
+		}
 	}
 	closeCancel()
 	os.Exit(code)

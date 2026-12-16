@@ -67,6 +67,8 @@ type OutboxEvent struct {
 	Payload       []byte
 	CreatedAt     time.Time
 	PublishedAt   pgtype.Timestamptz
+	Attempts      int32
+	LastError     pgtype.Text
 }
 
 type ProcessedWebhook struct {
