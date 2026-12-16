@@ -8,8 +8,8 @@ Catatan eksekusi milestone W3 (`RIZ-21` … `RIZ-26`). Diperbarui setiap issue s
 |---|---|---|
 | RIZ-21 | W3-01 Middleware Idempotency-Key | ✅ Done (Linear Done, diverifikasi ulang 2026-12-16) |
 | RIZ-22 | W3-02 Transactional Checkout API | ✅ Done (PR #17, merge `bd21bac`, owner approval eksplisit) |
-| RIZ-23 | W3-03 Payment Gateway Simulator | 🟡 PR dibuka (lihat bagian RIZ-23) |
-| RIZ-24 | W3-04 Payment Webhook | ⬜ Belum mulai |
+| RIZ-23 | W3-03 Payment Gateway Simulator | ✅ Done (PR #18, merge `036016c`, squash-merge otomatis setelah semua gate lulus) |
+| RIZ-24 | W3-04 Payment Webhook | 🟡 PR dibuka (lihat bagian RIZ-24) |
 | RIZ-25 | W3-05 Stock Reconciliation | ⬜ Belum mulai |
 | RIZ-26 | W3-06 E2E Test Suite | ⬜ Belum mulai |
 
@@ -294,3 +294,61 @@ Container uji dihapus setelah verifikasi (`compose rm -sf paysim`). Container de
 ### Next dependency
 
 RIZ-24 (webhook `POST /v1/webhooks/payment`) memakai `webhooksig.Signer.Verify` dan payload `Event` ini.
+
+## RIZ-24 — W3-04 Webhook pembayaran: verifikasi HMAC & update order idempotent
+
+- **Linear:** In Progress (2026-12-16); RIZ-23 Done dan merged (`036016c`) sebelum mulai
+- **Branch:** `rizqsyafriano/riz-24-w3-04-webhook-pembayaran-verifikasi` (dari `main` `036016c`)
+- **Migrasi:** `000005_payment_webhooks` (baru; migrasi lama tidak diubah)
+
+### File
+
+| File | Keterangan |
+|---|---|
+| `migrations/000005_payment_webhooks.{up,down}.sql` | Status `PAID_AFTER_EXPIRY`, `orders.paid_at`, tabel `processed_webhooks` (PK `event_id`, `outcome` ber-CHECK, tanpa FK ke order). Down memulihkan constraint lebih dulu sehingga menolak rollback tanpa efek selama ada order `PAID_AFTER_EXPIRY`. |
+| `internal/order/queries/orders.sql` + `internal/*/db` (sqlc) | Query dedup, lock order `FOR UPDATE OF o` (by ref / by id), transisi ber-guard status, attach ref, `sold + qty <= quota`. Kolom `paid_at` ikut di query order lama; model sqlc paket lain ikut ter-regenerate (`PaidAt`, `ProcessedWebhook`). |
+| `internal/order/webhook.go` | `PaymentWebhookService` (tabel transisi, dedup, rilis stok setelah commit) + `PaymentRepository` PostgreSQL |
+| `internal/order/webhook_handler.go` | `POST /v1/webhooks/payment`: raw body ≤ 64 KiB, `webhooksig.Verify`, `401`/`400`/`413`/`500`, `200 processed|duplicate` |
+| `internal/order/checkout.go` | C5: `SetPaymentRef` → `ErrNotPending` dengan `payment_ref` sama di order → kembalikan order itu, bukan `409` |
+| `internal/order/repository.go` | `Order.PaidAt` |
+| `internal/platform/config/config.go`, `cmd/api/main.go` | `PAYMENT_WEBHOOK_SECRET` (dicek sebelum koneksi apa pun; API gagal start bila < 32 byte), route webhook tanpa JWT/idempotency |
+| Test | `webhook_test.go`, `webhook_handler_test.go`, `checkout_test.go` (unit); `webhook_integration_test.go`, `checkout_integration_test.go` (env + hook `onIntent`), `internal/integration/migrations_integration_test.go` (000005) |
+| Docs | `docs/design/reservation-flow.md` §2–§4, `docs/database-schema.md` §9, `docs/api-examples.http`, `README.md`, matrix W3 |
+
+### Hasil verifikasi
+
+| Gate | Perintah | Hasil |
+|---|---|---|
+| gofmt / goimports | `gofmt -l cmd internal`, `goimports -l -local … cmd internal` | tanpa output |
+| vet | `go vet ./...` + `-tags=integration` | exit 0 |
+| lint | `make lint` + `golangci-lint run --build-tags=integration ./...` | exit 0. Temuan gosec G115 (konversi `int → int32` di helper test) diperbaiki dengan scan langsung ke `int32`, tanpa `nolint`. |
+| build | `make build` | exit 0 |
+| sqlc | checksum `internal/*/db/*.go` sebelum/sesudah `sqlc generate` | sama |
+| unit + race | `make test` | exit 0; 17 paket ok, 0 FAIL; `internal/order` 68.5 % (logika webhook & handler 100 %; adapter PostgreSQL dicakup integration test, sama seperti `repository.go`) |
+| flakiness | `go test -race -count=20 -run 'Webhook\|Payment\|Checkout\|Signature' ./internal/order/`; integration `-count=5 -run 'Webhook\|SweeperSkips'` | exit 0 keduanya |
+| integration + race | `go test -race -tags=integration -count=1 -p 4 ./...` | exit 0; 18 paket ok, 0 FAIL; tanpa `DATA RACE` |
+| migrasi | `TestIntegrationMigrationsRollBackAndReapply` | 5→4 ditolak saat ada `PAID_AFTER_EXPIRY` (skema utuh), lalu 5→4→5 dan 0↔latest |
+| fail-fast secret | binary API tanpa / dengan secret pendek | `startup error: PAYMENT_WEBHOOK_SECRET: webhook secret must be at least 32 bytes`, exit 1, sebelum koneksi DB; nilai secret tidak tercetak |
+
+Test race webhook vs sweeper (20 ronde) menunjukkan kedua urutan terjadi (mis. `paid first 1, expiry first 19`);
+urutan "webhook mengunci duluan" juga dibuktikan deterministik oleh `TestIntegrationSweeperSkipsOrderLockedByWebhook`.
+
+### Keputusan
+
+- **C4, C5** diselesaikan (lihat matrix). **C10** dicatat: kasus di luar langkah 4 Linear (`PAID` untuk order `FAILED`,
+  `PAID` melebihi kuota, payload tidak cocok, order tidak dikenal) tidak membuat state order baru; hasilnya dicatat di
+  `processed_webhooks.outcome` (`REFUND_REQUIRED`, `MISMATCH`, `UNKNOWN_ORDER`, `IGNORED`) dan tidak pernah menjual
+  atau melepas stok.
+- "Expired" berarti status `EXPIRED` (stok sudah kembali), bukan sekadar `pay_before` lewat.
+- Semua hasil yang ter-commit dijawab `200` agar gateway berhenti retry; hanya error database yang `500`.
+
+### Keterbatasan
+
+- Belum ada uji live API + `paysim` di container dalam PR ini: alur HTTP penuh diuji lewat `httptest` dengan PostgreSQL
+  dan Redis asli. Uji end-to-end API ↔ simulator adalah scope RIZ-26.
+- Bila Redis gagal setelah `FAILED` di-commit, stok baru pulih lewat rekonsiliasi (RIZ-25); kejadian itu di-log `ERROR`.
+- Pembayaran `PAID_AFTER_EXPIRY` / `REFUND_REQUIRED` hanya dicatat (log + `processed_webhooks`); proses refund di luar W3.
+
+### Next dependency
+
+RIZ-25 (rekonsiliasi) memakai invariant `sold + Redis + HELD + PENDING_PAYMENT = quota` yang kini dijaga webhook.
