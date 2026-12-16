@@ -180,6 +180,11 @@ func (c *Client) connect() (*amqp.Connection, <-chan *amqp.Error, error) {
 		}
 	}()
 
+	// Returns drained from the previous channel belong to publishes that already failed; forget them so a later
+	// copy with the same message id is not mistaken for unroutable.
+	c.retMu.Lock()
+	clear(c.returned)
+	c.retMu.Unlock()
 	c.mu.Lock()
 	c.conn, c.pub, c.returns = conn, pub, returns
 	close(c.ready)
