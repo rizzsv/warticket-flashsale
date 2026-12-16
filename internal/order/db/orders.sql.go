@@ -180,6 +180,45 @@ func (q *Queries) GetOrderByReservationID(ctx context.Context, reservationID uui
 	return i, err
 }
 
+const getOrderEventHeader = `-- name: GetOrderEventHeader :one
+SELECT o.id, o.user_id, u.email AS user_email, o.reservation_id, o.status, o.total_idr, o.payment_ref,
+       o.pay_before, o.paid_at
+FROM orders o
+JOIN users u ON u.id = o.user_id
+WHERE o.id = $1
+`
+
+type GetOrderEventHeaderRow struct {
+	ID            uuid.UUID
+	UserID        uuid.UUID
+	UserEmail     string
+	ReservationID uuid.UUID
+	Status        string
+	TotalIdr      int64
+	PaymentRef    pgtype.Text
+	PayBefore     time.Time
+	PaidAt        pgtype.Timestamptz
+}
+
+// Order fields and the buyer's email for outbox event payloads (W4-02); read on the same transaction that
+// changed the order, so it sees that change.
+func (q *Queries) GetOrderEventHeader(ctx context.Context, id uuid.UUID) (GetOrderEventHeaderRow, error) {
+	row := q.db.QueryRow(ctx, getOrderEventHeader, id)
+	var i GetOrderEventHeaderRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.UserEmail,
+		&i.ReservationID,
+		&i.Status,
+		&i.TotalIdr,
+		&i.PaymentRef,
+		&i.PayBefore,
+		&i.PaidAt,
+	)
+	return i, err
+}
+
 const incrementSoldWithinQuota = `-- name: IncrementSoldWithinQuota :execrows
 UPDATE ticket_categories
 SET sold       = sold + $1,
@@ -271,6 +310,51 @@ func (q *Queries) ListExpiredPendingOrdersForUpdate(ctx context.Context, arg Lis
 			&i.CategoryID,
 			&i.Qty,
 			&i.Quota,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrderEventItems = `-- name: ListOrderEventItems :many
+SELECT oi.category_id, c.name AS category_name, c.event_id, e.name AS event_name, oi.qty, oi.unit_price_idr
+FROM order_items oi
+JOIN ticket_categories c ON c.id = oi.category_id
+JOIN events e ON e.id = c.event_id
+WHERE oi.order_id = $1
+ORDER BY oi.id
+`
+
+type ListOrderEventItemsRow struct {
+	CategoryID   uuid.UUID
+	CategoryName string
+	EventID      uuid.UUID
+	EventName    string
+	Qty          int32
+	UnitPriceIdr int64
+}
+
+func (q *Queries) ListOrderEventItems(ctx context.Context, orderID uuid.UUID) ([]ListOrderEventItemsRow, error) {
+	rows, err := q.db.Query(ctx, listOrderEventItems, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrderEventItemsRow{}
+	for rows.Next() {
+		var i ListOrderEventItemsRow
+		if err := rows.Scan(
+			&i.CategoryID,
+			&i.CategoryName,
+			&i.EventID,
+			&i.EventName,
+			&i.Qty,
+			&i.UnitPriceIdr,
 		); err != nil {
 			return nil, err
 		}
