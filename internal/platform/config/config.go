@@ -47,6 +47,10 @@ type Config struct {
 	DBPingTimeout              time.Duration `env:"DB_PING_TIMEOUT" envDefault:"3s"`
 	RedisPingTimeout           time.Duration `env:"REDIS_PING_TIMEOUT" envDefault:"2s"`
 	ReadinessTimeout           time.Duration `env:"READINESS_TIMEOUT" envDefault:"1s"`
+
+	// PaymentWebhookSecret verifies payment webhooks (W3-04). Only the API needs it, so it is not required here;
+	// the API refuses to start when it is shorter than 32 bytes (webhooksig.NewSigner). Never logged.
+	PaymentWebhookSecret string `env:"PAYMENT_WEBHOOK_SECRET"`
 }
 
 // Load parses configuration from the OS environment and validates all values.

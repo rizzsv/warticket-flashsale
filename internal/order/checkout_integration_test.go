@@ -27,12 +27,16 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/httpserver"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/idempotency"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/webhooksig"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
 	"github.com/rizzsv/warticket-flashsale/internal/testutil"
 )
 
 var orderStack *testutil.Stack
+
+// integrationWebhookSecret signs webhooks in the integration suite.
+const integrationWebhookSecret = "order-integration-webhook-hmac-0123456789"
 
 func TestMain(m *testing.M) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -70,6 +74,9 @@ type fakeGateway struct {
 	hangNext        atomic.Int32 // create the intent, then stall past the client timeout (unknown outcome)
 	hangFor         time.Duration
 	delay           time.Duration // added to every successful answer
+	// onIntent runs after the intent exists and before the gateway answers; used to deliver a webhook that
+	// beats checkout to storing payment_ref (conflict C5).
+	onIntent func(orderID, paymentRef string)
 
 	mu       sync.Mutex
 	intents  map[string]string   // order_id -> payment_ref, idempotent per order like a real gateway
@@ -113,6 +120,9 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Unlock()
 
+	if g.onIntent != nil {
+		g.onIntent(body.OrderID, ref)
+	}
 	if g.hangNext.Load() > 0 {
 		g.hangNext.Add(-1)
 		time.Sleep(g.hangFor) // the intent exists, but the client gives up first
@@ -171,6 +181,7 @@ type checkoutIntegrationEnv struct {
 	catID    uuid.UUID
 	quota    int32
 	priceIDR int64
+	signer   *webhooksig.Signer
 }
 
 // envOptions tunes the stack for failure-path tests. Zero values mean the production-like defaults.
@@ -243,6 +254,11 @@ func newCheckoutIntegrationEnvWith(t *testing.T, quota int32, opts envOptions) *
 		PaymentTTL: 15 * time.Minute, CallbackURL: "http://api.test/v1/webhooks/payment",
 	}, log)
 
+	env.signer, err = webhooksig.NewSigner(integrationWebhookSecret, webhooksig.DefaultTolerance)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	idemStore, err := idempotency.NewPostgresStore(pool, 24*time.Hour, opts.lockTimeout)
 	if err != nil {
 		t.Fatal(err)
@@ -257,6 +273,8 @@ func newCheckoutIntegrationEnvWith(t *testing.T, quota int32, opts envOptions) *
 			svc = opts.wrap(env.svc)
 		}
 		NewHandler(svc, log).RegisterRoutes(r, auth.RequireAuth(tokens, log), idem.Handler)
+		webhookSvc := NewPaymentWebhookService(NewPaymentRepository(pool), pool, env.stock, log)
+		NewWebhookHandler(webhookSvc, env.signer, log).RegisterRoutes(r)
 	})
 	env.api = httptest.NewServer(router)
 	t.Cleanup(env.api.Close)
