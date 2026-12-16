@@ -19,26 +19,29 @@ var validLogFormats = []string{"", "json", "text"}
 
 // Config holds the 12-factor application configuration loaded from environment variables.
 type Config struct {
-	AppEnv            string        `env:"APP_ENV,required,notEmpty"`
-	HTTPPort          int           `env:"HTTP_PORT,required,notEmpty"`
-	DatabaseURL       string        `env:"DATABASE_URL,required,notEmpty"`
-	RedisURL          string        `env:"REDIS_URL,required,notEmpty"`
-	AMQPURL           string        `env:"AMQP_URL,required,notEmpty"`
-	JWTSecret         string        `env:"JWT_SECRET,required,notEmpty"`
-	JWTTTL            time.Duration `env:"JWT_TTL" envDefault:"1h"`
-	JWTIssuer         string        `env:"JWT_ISSUER" envDefault:"warticket-api"`
-	ReservationTTL    time.Duration `env:"RESERVATION_TTL" envDefault:"10m"`
-	SweeperInterval   time.Duration `env:"SWEEPER_INTERVAL" envDefault:"5s"`
-	SweeperBatchSize  int32         `env:"SWEEPER_BATCH_SIZE" envDefault:"100"`
-	ShutdownTimeout   time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
-	LogLevel          string        `env:"LOG_LEVEL" envDefault:"info"`
-	LogFormat         string        `env:"LOG_FORMAT" envDefault:""`
-	DBMaxConns        int32         `env:"DB_MAX_CONNS" envDefault:"10"`
-	DBMinConns        int32         `env:"DB_MIN_CONNS" envDefault:"2"`
-	DBMaxConnLifetime time.Duration `env:"DB_MAX_CONN_LIFETIME" envDefault:"30m"`
-	DBPingTimeout     time.Duration `env:"DB_PING_TIMEOUT" envDefault:"3s"`
-	RedisPingTimeout  time.Duration `env:"REDIS_PING_TIMEOUT" envDefault:"2s"`
-	ReadinessTimeout  time.Duration `env:"READINESS_TIMEOUT" envDefault:"1s"`
+	AppEnv                     string        `env:"APP_ENV,required,notEmpty"`
+	HTTPPort                   int           `env:"HTTP_PORT,required,notEmpty"`
+	DatabaseURL                string        `env:"DATABASE_URL,required,notEmpty"`
+	RedisURL                   string        `env:"REDIS_URL,required,notEmpty"`
+	AMQPURL                    string        `env:"AMQP_URL,required,notEmpty"`
+	JWTSecret                  string        `env:"JWT_SECRET,required,notEmpty"`
+	JWTTTL                     time.Duration `env:"JWT_TTL" envDefault:"1h"`
+	JWTIssuer                  string        `env:"JWT_ISSUER" envDefault:"warticket-api"`
+	ReservationTTL             time.Duration `env:"RESERVATION_TTL" envDefault:"10m"`
+	SweeperInterval            time.Duration `env:"SWEEPER_INTERVAL" envDefault:"5s"`
+	SweeperBatchSize           int32         `env:"SWEEPER_BATCH_SIZE" envDefault:"100"`
+	IdempotencyTTL             time.Duration `env:"IDEMPOTENCY_TTL" envDefault:"24h"`
+	IdempotencyLockTimeout     time.Duration `env:"IDEMPOTENCY_LOCK_TIMEOUT" envDefault:"60s"`
+	IdempotencyCleanupInterval time.Duration `env:"IDEMPOTENCY_CLEANUP_INTERVAL" envDefault:"1h"`
+	ShutdownTimeout            time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
+	LogLevel                   string        `env:"LOG_LEVEL" envDefault:"info"`
+	LogFormat                  string        `env:"LOG_FORMAT" envDefault:""`
+	DBMaxConns                 int32         `env:"DB_MAX_CONNS" envDefault:"10"`
+	DBMinConns                 int32         `env:"DB_MIN_CONNS" envDefault:"2"`
+	DBMaxConnLifetime          time.Duration `env:"DB_MAX_CONN_LIFETIME" envDefault:"30m"`
+	DBPingTimeout              time.Duration `env:"DB_PING_TIMEOUT" envDefault:"3s"`
+	RedisPingTimeout           time.Duration `env:"REDIS_PING_TIMEOUT" envDefault:"2s"`
+	ReadinessTimeout           time.Duration `env:"READINESS_TIMEOUT" envDefault:"1s"`
 }
 
 // Load parses configuration from the OS environment and validates all values.
@@ -86,6 +89,15 @@ func (c Config) validate() error {
 	}
 	if c.SweeperBatchSize < 1 {
 		errs = append(errs, fmt.Errorf("SWEEPER_BATCH_SIZE must be >= 1, got %d", c.SweeperBatchSize))
+	}
+	if c.IdempotencyTTL <= 0 {
+		errs = append(errs, fmt.Errorf("IDEMPOTENCY_TTL must be positive, got %s", c.IdempotencyTTL))
+	}
+	if c.IdempotencyLockTimeout <= 0 {
+		errs = append(errs, fmt.Errorf("IDEMPOTENCY_LOCK_TIMEOUT must be positive, got %s", c.IdempotencyLockTimeout))
+	}
+	if c.IdempotencyCleanupInterval <= 0 {
+		errs = append(errs, fmt.Errorf("IDEMPOTENCY_CLEANUP_INTERVAL must be positive, got %s", c.IdempotencyCleanupInterval))
 	}
 	if c.JWTTTL <= 0 {
 		errs = append(errs, fmt.Errorf("JWT_TTL must be positive, got %s", c.JWTTTL))

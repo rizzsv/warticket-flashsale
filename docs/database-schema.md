@@ -74,8 +74,12 @@ erDiagram
         uuid user_id PK
         text key PK
         text request_hash
+        text status
+        uuid lock_token
+        timestamptz locked_at
         int response_code
-        jsonb response_body
+        jsonb response_headers
+        bytea response_body
         timestamptz created_at
     }
 
@@ -116,3 +120,6 @@ erDiagram
    - `idx_reservations_status_expires_at (status, expires_at)`: mempercepat query sweeper `FOR UPDATE SKIP LOCKED` untuk mencari reservasi kadaluarsa.
    - `idx_outbox_events_unpublished (created_at) WHERE published_at IS NULL`: menjaga ukuran index outbox tetap kecil karena hanya mengindeks event yang belum terpublikasi.
    - `idx_events_status_sale_window (status, sale_starts_at, id)`: mendukung pagination katalog event yang stabil.
+   - `idx_idempotency_keys_created_at (created_at)`: mendukung penghapusan key idempotency yang melewati TTL 24 jam (migrasi `000003`).
+7. **State idempotency di database (`idempotency_keys`, migrasi `000003`):**
+   Primary key `(user_id, key)` menjadi satu-satunya penjamin atomisitas klaim key; kolom `status` (`IN_PROGRESS`/`COMPLETED`), `lock_token` (kepemilikan), dan `locked_at` (deteksi stale) mendukung pemulihan setelah proses mati, sedangkan `response_body BYTEA` menyimpan respons byte-identik untuk replay. Detail pola ada di [design/idempotency.md](design/idempotency.md).
