@@ -11,7 +11,12 @@ Catatan eksekusi milestone W3 (`RIZ-21` … `RIZ-26`). Diperbarui setiap issue s
 | RIZ-23 | W3-03 Payment Gateway Simulator | ✅ Done (PR #18, merge `036016c`, squash-merge otomatis setelah semua gate lulus) |
 | RIZ-24 | W3-04 Payment Webhook | ✅ Done (PR #19, merge `942778e`, squash-merge otomatis setelah semua gate lulus) |
 | RIZ-25 | W3-05 Stock Reconciliation | ✅ Done (PR #20, merge `d79592c`, squash-merge otomatis setelah semua gate lulus) |
-| RIZ-26 | W3-06 E2E Test Suite | 🟡 PR dibuka (lihat bagian RIZ-26) |
+| RIZ-26 | W3-06 E2E Test Suite | ✅ Done (PR #21, merge `8e8fea2`, squash-merge otomatis setelah semua gate lulus) |
+
+**W3 selesai (2026-12-16).** Keenam issue Done di Linear, masing-masing dengan PR yang di-merge. Di `main` `8e8fea2`
+setelah merge terakhir: `make build` ok, `make test` 18 paket ok, `make test-e2e` ok (36 s). Tujuan milestone
+("double submit dan webhook dobel tetap menghasilkan satu order PAID") dibuktikan oleh
+`TestCheckout_DoubleSubmit_SameKey_CreatesOneOrder` dan `TestWebhook_Duplicate_MarksPaidOnce`. W4 belum dimulai.
 
 ---
 
@@ -411,7 +416,8 @@ RIZ-26 (e2e) memakai invariant yang sama (`sold + Redis + HELD + PENDING_PAYMENT
 
 ## RIZ-26 — W3-06 Test e2e checkout: double submit, webhook dobel & telat
 
-- **Linear:** In Progress (2026-12-16); RIZ-25 Done dan merged (`d79592c`) sebelum mulai
+- **Linear:** Done (2026-12-16, PR #21, merge `8e8fea2`); RIZ-25 Done dan merged (`d79592c`) sebelum mulai. Status
+  tidak sempat dipindah ke In Progress sebelum Done, jadi Linear tidak punya waktu mulai untuk issue ini.
 - **Branch:** `rizqsyafriano/riz-26-w3-06-test-e2e-checkout-double-submit` (dari `main` `d79592c`)
 - **Migrasi:** tidak ada
 
