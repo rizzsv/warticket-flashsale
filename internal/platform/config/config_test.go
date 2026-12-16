@@ -46,6 +46,10 @@ func TestParse(t *testing.T) {
 					cfg.OutboxCleanupInterval != time.Hour {
 					t.Errorf("unexpected outbox relay defaults (W4-03: 500ms poll, batch 100, 7 days retention): %+v", cfg)
 				}
+				if cfg.SMTPHost != "localhost" || cfg.SMTPPort != 1025 || cfg.SMTPFrom != "WarTicket <tiket@warticket.local>" ||
+					cfg.SMTPTLSPolicy != "opportunistic" || cfg.SMTPTimeout != 10*time.Second || cfg.TicketEmailLease != 2*time.Minute {
+					t.Errorf("unexpected SMTP defaults (W4-04: Mailpit on localhost:1025): %+v", cfg)
+				}
 				if cfg.SweeperInterval != 5*time.Second {
 					t.Errorf("expected SweeperInterval 5s, got %s", cfg.SweeperInterval)
 				}
@@ -278,6 +282,46 @@ func TestParse(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "OUTBOX_BATCH_SIZE",
+		},
+		{
+			name: "empty SMTP_HOST",
+			mutate: func(m map[string]string) {
+				m["SMTP_HOST"] = " "
+			},
+			wantErr:     true,
+			errContains: "SMTP_HOST",
+		},
+		{
+			name: "invalid SMTP_PORT",
+			mutate: func(m map[string]string) {
+				m["SMTP_PORT"] = "70000"
+			},
+			wantErr:     true,
+			errContains: "SMTP_PORT",
+		},
+		{
+			name: "invalid SMTP_FROM",
+			mutate: func(m map[string]string) {
+				m["SMTP_FROM"] = "not-an-address"
+			},
+			wantErr:     true,
+			errContains: "SMTP_FROM",
+		},
+		{
+			name: "invalid SMTP_TLS_POLICY",
+			mutate: func(m map[string]string) {
+				m["SMTP_TLS_POLICY"] = "starttls"
+			},
+			wantErr:     true,
+			errContains: "SMTP_TLS_POLICY",
+		},
+		{
+			name: "TICKET_EMAIL_LEASE not longer than SMTP_TIMEOUT",
+			mutate: func(m map[string]string) {
+				m["TICKET_EMAIL_LEASE"] = "10s"
+			},
+			wantErr:     true,
+			errContains: "TICKET_EMAIL_LEASE",
 		},
 		{
 			name: "invalid RECONCILE_INTERVAL non-positive",

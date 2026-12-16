@@ -83,7 +83,7 @@ tidy: ## Clean up go.mod and go.sum
 sqlc: ## Generate type-safe SQL code using sqlc (v1.31.1)
 	sqlc generate
 
-compose-up: ## Start local dev Postgres, Redis, RabbitMQ and the payment simulator and wait until healthy
+compose-up: ## Start local dev Postgres, Redis, RabbitMQ, Mailpit and the payment simulator and wait until healthy
 	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) up -d --wait
 
 compose-down: ## Stop local dev containers (preserves persistent volumes)

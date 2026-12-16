@@ -1,7 +1,7 @@
 -- name: CreateOrder :one
 INSERT INTO orders (id, user_id, reservation_id, total_idr, status, pay_before, checkout_key)
 VALUES ($1, $2, $3, $4, 'PENDING_PAYMENT', $5, $6)
-RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at;
+RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at, confirmed_at;
 
 -- name: CreateOrderItem :one
 INSERT INTO order_items (id, order_id, category_id, qty, unit_price_idr)
@@ -9,12 +9,12 @@ VALUES ($1, $2, $3, $4, $5)
 RETURNING id, order_id, category_id, qty, unit_price_idr;
 
 -- name: GetOrderByID :one
-SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
+SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at, confirmed_at
 FROM orders
 WHERE id = $1;
 
 -- name: GetOrderByReservationID :one
-SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
+SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at, confirmed_at
 FROM orders
 WHERE reservation_id = $1;
 
@@ -26,7 +26,7 @@ SET payment_ref = sqlc.arg(payment_ref),
 WHERE id = sqlc.arg(id)
   AND status = 'PENDING_PAYMENT'
   AND (payment_ref IS NULL OR payment_ref = sqlc.arg(payment_ref))
-RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at;
+RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at, confirmed_at;
 
 -- name: LockReservationForCheckout :one
 -- Filtering by user_id inside the locking query means another user's reservation is

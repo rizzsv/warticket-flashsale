@@ -99,7 +99,7 @@ tetap pendek. `LISTEN/NOTIFY` (opsional di Linear) tidak dipakai: polling 500 ms
 
 ```sh
 make compose-up      # termasuk RabbitMQ; management UI http://localhost:15672 (user/pass dari .env, default warticket/warticket)
-make run-worker      # mendeklarasikan topologi, consumer diagnostics.ping
+make run-worker      # mendeklarasikan topologi; consumer diagnostics.ping, order.paid.ticket, order.paid.confirm (docs/events.md)
 make mq-ping         # "published and confirmed <id> …"; log worker: "diagnostics ping consumed" message_id=<id>
 docker restart warticket-rabbitmq   # API & worker mencatat "rabbitmq connection lost" lalu "rabbitmq connected"
 

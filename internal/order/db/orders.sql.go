@@ -37,7 +37,7 @@ func (q *Queries) AttachPaymentRef(ctx context.Context, arg AttachPaymentRefPara
 const createOrder = `-- name: CreateOrder :one
 INSERT INTO orders (id, user_id, reservation_id, total_idr, status, pay_before, checkout_key)
 VALUES ($1, $2, $3, $4, 'PENDING_PAYMENT', $5, $6)
-RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
+RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at, confirmed_at
 `
 
 type CreateOrderParams struct {
@@ -72,6 +72,7 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		&i.PayBefore,
 		&i.CheckoutKey,
 		&i.PaidAt,
+		&i.ConfirmedAt,
 	)
 	return i, err
 }
@@ -129,7 +130,7 @@ func (q *Queries) GetCategoryPricing(ctx context.Context, id uuid.UUID) (GetCate
 }
 
 const getOrderByID = `-- name: GetOrderByID :one
-SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
+SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at, confirmed_at
 FROM orders
 WHERE id = $1
 `
@@ -150,12 +151,13 @@ func (q *Queries) GetOrderByID(ctx context.Context, id uuid.UUID) (Order, error)
 		&i.PayBefore,
 		&i.CheckoutKey,
 		&i.PaidAt,
+		&i.ConfirmedAt,
 	)
 	return i, err
 }
 
 const getOrderByReservationID = `-- name: GetOrderByReservationID :one
-SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
+SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at, confirmed_at
 FROM orders
 WHERE reservation_id = $1
 `
@@ -176,6 +178,7 @@ func (q *Queries) GetOrderByReservationID(ctx context.Context, reservationID uui
 		&i.PayBefore,
 		&i.CheckoutKey,
 		&i.PaidAt,
+		&i.ConfirmedAt,
 	)
 	return i, err
 }
@@ -518,7 +521,7 @@ SET payment_ref = $1,
 WHERE id = $2
   AND status = 'PENDING_PAYMENT'
   AND (payment_ref IS NULL OR payment_ref = $1)
-RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at
+RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key, paid_at, confirmed_at
 `
 
 type SetOrderPaymentRefParams struct {
@@ -543,6 +546,7 @@ func (q *Queries) SetOrderPaymentRef(ctx context.Context, arg SetOrderPaymentRef
 		&i.PayBefore,
 		&i.CheckoutKey,
 		&i.PaidAt,
+		&i.ConfirmedAt,
 	)
 	return i, err
 }

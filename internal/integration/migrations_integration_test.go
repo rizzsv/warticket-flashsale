@@ -45,8 +45,8 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	})
 
 	latest, dirty, err := m.Version()
-	if err != nil || dirty || latest < 8 {
-		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 8", latest, dirty, err)
+	if err != nil || dirty || latest < 9 {
+		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 9", latest, dirty, err)
 	}
 
 	columnExists := func(table, column string) bool {
@@ -111,6 +111,23 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 			VALUES ($1, 'order', $2, $3, '{"version": 1}')`, uuid.New(), orderID, eventType)
 		return err
 	}
+
+	// 000009: ticket tables and orders.confirmed_at. Down drops them; the orders themselves stay.
+	stepTo(9)
+	for _, tbl := range []string{"processed_messages", "tickets", "ticket_emails"} {
+		if !tableExists(tbl) {
+			t.Fatalf("000009 must create %s", tbl)
+		}
+	}
+	if !columnExists("orders", "confirmed_at") || !indexExists("uq_tickets_code") || !indexExists("uq_tickets_order_seq") {
+		t.Fatal("000009 must add orders.confirmed_at, uq_tickets_code and uq_tickets_order_seq")
+	}
+	stepTo(8)
+	if tableExists("processed_messages") || tableExists("tickets") || tableExists("ticket_emails") ||
+		columnExists("orders", "confirmed_at") {
+		t.Fatal("000009 down must drop the ticket tables and orders.confirmed_at")
+	}
+	stepTo(9)
 
 	// 000008: relay bookkeeping columns. Down drops them and keeps the rows; up restores them with defaults.
 	stepTo(8)
@@ -263,7 +280,8 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	stepTo(latest)
 	if !columnExists("orders", "pay_before") || !columnExists("orders", "checkout_key") ||
 		!columnExists("orders", "paid_at") || !tableExists("processed_webhooks") || !tableExists("stock_discrepancies") ||
-		!indexExists("uq_outbox_events_order_event") || !columnExists("outbox_events", "attempts") {
+		!indexExists("uq_outbox_events_order_event") || !columnExists("outbox_events", "attempts") ||
+		!tableExists("tickets") || !columnExists("orders", "confirmed_at") {
 		t.Fatal("latest schema must contain pay_before, checkout_key, paid_at, processed_webhooks, stock_discrepancies and the outbox rules")
 	}
 	if v, dirty, err := m.Version(); err != nil || dirty || v != latest {

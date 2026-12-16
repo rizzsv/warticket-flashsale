@@ -119,11 +119,38 @@ Membawa semua yang dibutuhkan consumer konfirmasi, e-tiket dan rekap, jadi merek
 }
 ```
 
+## Consumer `order.paid` (W4-04)
+
+Delivery bersifat at-least-once, jadi setiap consumer adalah *idempotent receiver*: `processed_messages (consumer,
+message_id)` di-insert dalam transaksi yang sama dengan perubahan state; pesan dobel menemukan barisnya dan tidak mengubah
+apa pun.
+
+| Queue | Consumer | Efek (sekali per order) |
+|---|---|---|
+| `order.paid.ticket` | `ticket.Issuer` | `tickets` (satu baris per kursi, `seq` 1..qty, kode unik global `uq_tickets_code`, QR PNG) + `ticket_emails`; setelah commit: email e-tiket |
+| `order.paid.confirm` | `ticket.Confirmer` | `orders.confirmed_at = now()` (keputusan C1: timestamp, bukan status baru) |
+| `order.paid.report` | — | Consumer rekap menyusul (W4-05) |
+
+**Dua langkah di `order.paid.ticket`.** (1) Satu transaksi: `processed_messages`, cek order `PAID` dan pemiliknya,
+insert tiket (`ON CONFLICT (order_id, seq) DO NOTHING`, jadi pesan *berbeda* untuk order yang sama pun tidak menambah
+tiket), dan antrean email `ticket_emails`. (2) Setelah commit: klaim email dengan lease (`claimed_until`, default 2 menit;
+`attempts + 1`), kirim lewat SMTP, tandai `email_sent_at`. Pengiriman gagal melepas lease dan menyimpan `last_error`, lalu
+pesan ditolak; pesan yang dikirim ulang melewati langkah 1 dan hanya mengirim email yang belum terkirim.
+
+**Jaminan email: at-least-once.** Kalau worker mati setelah SMTP menerima email dan sebelum `email_sent_at` tersimpan,
+email dikirim ulang setelah lease habis. Email memakai `Message-ID` tetap per order (`tickets.<order_id>@warticket.local`)
+sehingga duplikat itu bisa dikenali. Kirim email *di dalam* transaksi tiket sengaja dihindari: rollback setelah email
+keluar akan meninggalkan email berisi kode yang tidak pernah ada.
+
+**Pesan yang tidak bisa diproses** (envelope/payload rusak, `id` ≠ `message_id`, order tidak `PAID`, `user_id` bukan
+pemilik order) dikembalikan sebagai error → `Nack` tanpa requeue → DLQ. Retry bertahap menyusul di W4-06.
+
 ## Kode
 
 | Bagian | Lokasi |
 |---|---|
 | `outbox.Add`, `outbox.Event`, `ErrDuplicateEvent` | `internal/outbox/outbox.go` |
+| Consumer `order.paid` (e-tiket, konfirmasi), `GET /v1/orders/{id}/tickets` | `internal/ticket` |
 | Tipe event dan payload versi 1 | `internal/order/events.go` |
 | Penulisan di checkout / webhook / sweeper | `internal/order/checkout.go`, `webhook.go`, `sweeper.go` |
 | Aturan database | `migrations/000007_outbox_order_events.up.sql` |

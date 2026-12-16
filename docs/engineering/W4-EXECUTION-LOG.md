@@ -9,8 +9,8 @@ Catatan eksekusi milestone W4 (`RIZ-27` … `RIZ-33`). Diperbarui setiap issue s
 |---|---|---|
 | RIZ-27 | W4-01 Setup RabbitMQ: exchange & queue | ✅ Done (PR #23, merge `5a438a9`) |
 | RIZ-28 | W4-02 Outbox pattern | ✅ Done (PR #24, merge `78c7ce6`) |
-| RIZ-29 | W4-03 Outbox relay | 🟡 In Progress |
-| RIZ-30 | W4-04 Consumer e-tiket + email | ⬜ Backlog |
+| RIZ-29 | W4-03 Outbox relay | ✅ Done (PR #25, merge `9f95261`) |
+| RIZ-30 | W4-04 Consumer e-tiket + email | 🟡 In Progress |
 | RIZ-31 | W4-05 Consumer rekap penjualan | ⬜ Backlog |
 | RIZ-32 | W4-06 Retry backoff & DLQ | ⬜ Backlog |
 | RIZ-33 | W4-07 Integration test ketahanan | ⬜ Backlog |
@@ -113,7 +113,7 @@ Kedua file dikembalikan byte-identik (`cmp`).
 ## RIZ-29 — W4-03 Outbox relay: kirim event dari Postgres ke RabbitMQ
 
 - **Branch:** `rizqsyafriano/riz-29-w4-03-outbox-relay-kirim-event-dari` (dari `main` `78c7ce6`)
-- **Linear:** Backlog → In Progress (2026-12-16)
+- **Linear:** Backlog → In Progress → Done (2026-12-16), PR #25 di-merge squash `9f95261` (tree = head PR `842b3d0`)
 - **Migrasi:** `000008_outbox_relay` (`attempts`, `last_error`, index `published_at`)
 - **Dokumen:** `docs/messaging.md` § Relay outbox, ADR-003 §4.1 (polling vs CDC), `docs/database-schema.md` §12
 
@@ -151,3 +151,51 @@ yang sama gagal dalam 10 s (`mark outbox rows published: timeout`).
 
 File dikembalikan byte-identik (`cmp`). Percobaan mutasi kedua pertama kali tidak ter-compile (import tak terpakai)
 dan tidak dihitung; diulang dengan mutasi yang ter-compile.
+
+---
+
+## RIZ-30 — W4-04 Consumer order.paid: konfirmasi order & kirim e-tiket
+
+- **Branch:** `rizqsyafriano/riz-30-w4-04-consumer-orderpaid-konfirmasi` (dari `main` `9f95261`)
+- **Linear:** Backlog → In Progress (2026-12-16)
+- **Migrasi:** `000009_tickets` (`processed_messages`, `tickets`, `ticket_emails`, `orders.confirmed_at`)
+- **Dependency baru:** `github.com/wneessen/go-mail v0.8.1`, `github.com/skip2/go-qrcode`. go-mail v0.8.2 meminta Go ≥ 1.26.10 dan
+  menaikkan direktif `go` modul; ditolak (perubahan toolchain lintas proyek), dipakai v0.8.1 (`go 1.25.0`), `go.mod` tetap `go 1.26.2`.
+- **Perubahan lintas milestone:** query order W3 (`CreateOrder`, `GetOrderByID`, `GetOrderByReservationID`,
+  `SetOrderPaymentRef`) ikut membaca `confirmed_at` agar sqlc tetap memakai model `orderdb.Order`. Hanya kolom baca
+  tambahan; seluruh test W3 (unit, integration, e2e) hijau.
+
+### Verifikasi manual (dev)
+
+1. `docker compose … up -d --wait mailpit` → `warticket-mailpit Healthy`; postgres/redis/rabbitmq/paysim tetap berjalan (uptime tidak berubah).
+2. Migrasi `000009` diterapkan ke DB dev (up saja).
+3. `bin/api` + `bin/worker`: consumer `order.paid.ticket`, `order.paid.confirm` dimulai.
+4. Percobaan pertama: webhook paysim (container) gagal 5× `connect: connection refused` ke `host.docker.internal:8082`
+   (Docker Desktop + WSL: alamat itu mengarah ke Windows, bukan proses di WSL). Order itu tetap `PENDING_PAYMENT` dan akan
+   kedaluwarsa normal lewat sweeper. Ditambahkan ke Troubleshooting README.
+5. Paysim dijalankan di host (`bin/paysim`, port 8091), API diarahkan ke sana. User demo baru → reservasi 2 kursi VIP →
+   checkout → pay → **email masuk Mailpit 0,6 s setelah pay**, `confirmed_at` dan `email_sent_at` terisi, endpoint tiket
+   menampilkan 2 kode berbeda + QR. Screenshot: `docs/images/mailpit-eticket.png` (headless Chromium milik Playwright di
+   `~/.cache`, karena MCP browser meminta Chrome sistem).
+6. Semua proses yang dijalankan dihentikan dengan SIGTERM: shutdown graceful, 0 ERROR, 0 kredensial di log.
+
+### Temuan dari test
+
+- go-mail menulis `Content-Id` apa adanya; RFC 2392 meminta `<id>`. Sekarang diberi kurung sudut, URL `cid:` tanpa kurung.
+- Mutasi E (cek `processed_messages` dimatikan) awalnya **lolos**: `uq_tickets_order_seq` dan lease email tetap
+  menjaga hasil akhir, jadi lapisan idempotent receiver tidak teruji sendiri. Ditambah
+  `TestIntegrationDuplicateMessageStopsAtProcessedMessages` (menghitung kode yang dibuat); mutasi E kini tertangkap.
+- Pada `Confirmer`, dedupe `processed_messages` juga dilapisi guard `confirmed_at IS NULL`; mutasi pada salah satunya
+  tidak mengubah hasil (dua lapis pertahanan, dicatat, bukan celah).
+
+### Mutation test
+
+| Mutasi | Test yang gagal |
+|---|---|
+| A: klaim email mengabaikan `email_sent_at` | `TestIntegrationSameMessageThreeTimesIssuesTicketsAndEmailOnce` |
+| B: kirim gagal tidak melepas lease | `TestIntegrationFailedEmailIsRetriedWithoutNewTickets` |
+| C: tanpa `ON CONFLICT (order_id, seq)` | `TestIntegrationDifferentMessageSameOrderAddsNoTickets` |
+| D: konfirmasi tanpa syarat `status='PAID'` | `TestIntegrationConfirmerRecordsConfirmationOnce` |
+| E: dedupe `processed_messages` dimatikan | `TestIntegrationDuplicateMessageStopsAtProcessedMessages` (9 kode untuk 3 delivery) |
+
+Semua file dikembalikan byte-identik (`cmp`).

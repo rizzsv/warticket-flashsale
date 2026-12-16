@@ -134,3 +134,19 @@ Authorization: Bearer <ADMIN_JWT>
 #   "applied": 39,
 #   "breakdown": {"quota": 50, "sold": 4, "held": 4, "pending_payment": 3}
 # }
+
+### W4-04: e-tiket order milik user yang login (404 untuk order orang lain)
+GET http://localhost:8082/v1/orders/<ORDER_ID>/tickets
+Authorization: Bearer <USER_JWT>
+
+# 200 OK
+# {
+#   "order_id": "20be1238-…",
+#   "order_status": "PAID",
+#   "confirmed_at": "2026-12-16T16:49:30.950559Z",
+#   "email_sent_at": "2026-12-16T16:49:31.077779Z",
+#   "tickets": [
+#     {"id": "…", "seq": 1, "code": "VCRZ2XTJRQ6KDRNA", "event_id": "…", "event_name": "Jakarta Stadium Flash Concert",
+#      "category_id": "…", "category_name": "VIP Seated", "issued_at": "…", "qr_png_base64": "iVBORw0KGgo…"}
+#   ]
+# }
