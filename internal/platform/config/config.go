@@ -76,6 +76,7 @@ type Config struct {
 	// MQRetryDelays are the waits before each retry of a failed message (W4-06): 1 to 5 increasing delays between
 	// 100ms and 1h. A message is handled at most len+1 times, then dead-lettered. Changing them declares new
 	// delay queues (their names carry the delay); messages still waiting in the old ones are delivered as usual.
+	// Their sum must exceed TICKET_EMAIL_LEASE.
 	MQRetryDelays []time.Duration `env:"MQ_RETRY_DELAYS" envSeparator:"," envDefault:"5s,30s,2m"`
 }
 
@@ -111,6 +112,14 @@ func Parse(environ map[string]string) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func sumDurations(ds []time.Duration) time.Duration {
+	var total time.Duration
+	for _, d := range ds {
+		total += d
+	}
+	return total
 }
 
 func validateRetryDelays(delays []time.Duration) error {
@@ -184,6 +193,11 @@ func (c Config) validate() error {
 	}
 	if err := validateRetryDelays(c.MQRetryDelays); err != nil {
 		errs = append(errs, err)
+	} else if total := sumDurations(c.MQRetryDelays); c.TicketEmailLease >= total {
+		// A worker that dies while holding the lease leaves the email unsent until the lease expires; the message
+		// is retried meanwhile (ticket.ErrEmailInProgress), so the retries must outlast the lease (W4-07).
+		errs = append(errs, fmt.Errorf("TICKET_EMAIL_LEASE must be shorter than the sum of MQ_RETRY_DELAYS (%s), got %s",
+			total, c.TicketEmailLease))
 	}
 	if c.OutboxBatchSize < 1 || c.OutboxBatchSize > 1000 {
 		errs = append(errs, fmt.Errorf("OUTBOX_BATCH_SIZE must be between 1 and 1000, got %d", c.OutboxBatchSize))

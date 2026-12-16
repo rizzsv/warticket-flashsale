@@ -29,6 +29,33 @@ import (
 // testcontainers default.
 const containerStartupTimeout = 3 * time.Minute
 
+// Host-port checks fail fast and the container is started again: on Docker Desktop (WSL 2) a randomly published
+// port has occasionally stayed unreachable while the server inside was ready (W4-07: once for PostgreSQL after
+// 180 s, once for Redis). A new container gets a new random host port. The failing port is part of the error.
+const (
+	hostPortTimeout    = 45 * time.Second
+	startAttempts      = 3
+	startRetryLogTitle = "testutil: %s container attempt %d of %d failed, starting a new one: %v\n"
+)
+
+// startWithRetries calls start up to startAttempts times until it succeeds; start must clean up after itself.
+func startWithRetries[T any](ctx context.Context, name string, start func(context.Context) (T, error)) (T, error) {
+	var errs []error
+	for attempt := 1; attempt <= startAttempts; attempt++ {
+		env, err := start(ctx)
+		if err == nil {
+			return env, nil
+		}
+		errs = append(errs, fmt.Errorf("attempt %d: %w", attempt, err))
+		if ctx.Err() != nil || attempt == startAttempts {
+			break
+		}
+		fmt.Fprintf(os.Stderr, startRetryLogTitle, name, attempt, startAttempts, err)
+	}
+	var zero T
+	return zero, errors.Join(errs...)
+}
+
 const (
 	// PostgresImage is pinned to match deploy/docker-compose.dev.yml.
 	PostgresImage = "postgres:16.16-alpine"
@@ -59,19 +86,30 @@ type Stack struct {
 // StartPostgres starts a pinned PostgreSQL container, applies all SQL migrations from migrations/,
 // and returns a connected pgxpool.
 func StartPostgres(ctx context.Context) (*PostgresEnv, error) {
+	return startWithRetries(ctx, "postgres", startPostgresOnce)
+}
+
+func startPostgresOnce(ctx context.Context) (*PostgresEnv, error) {
 	ctr, err := tcpostgres.Run(ctx, PostgresImage,
 		tcpostgres.WithDatabase("warticket_test"),
 		tcpostgres.WithUsername("warticket"),
 		tcpostgres.WithPassword("warticket"),
-		// Same checks as tcpostgres.BasicWaitStrategies, with a longer deadline: that helper gives each check 60 s,
-		// which `make test-integration` exceeded once every package booted its containers in parallel (W4-05).
-		testcontainers.WithWaitStrategyAndDeadline(containerStartupTimeout,
+		// Same checks as tcpostgres.BasicWaitStrategies, with other deadlines: that helper gives each check 60 s,
+		// which the log check exceeded once every package of `make test-integration` booted its containers in
+		// parallel (W4-05); the host-port check fails fast instead, see hostPortTimeout.
+		testcontainers.WithWaitStrategyAndDeadline(containerStartupTimeout+hostPortTimeout,
 			wait.ForLog("database system is ready to accept connections").WithOccurrence(2).
 				WithStartupTimeout(containerStartupTimeout),
-			wait.ForListeningPort("5432/tcp").WithStartupTimeout(containerStartupTimeout),
+			wait.ForListeningPort("5432/tcp").WithStartupTimeout(hostPortTimeout),
 		),
 	)
 	if err != nil {
+		if ctr != nil {
+			if ep, epErr := ctr.PortEndpoint(ctx, "5432/tcp", ""); epErr == nil {
+				err = fmt.Errorf("%w (published at %s)", err, ep)
+			}
+			err = errors.Join(err, testcontainers.TerminateContainer(ctr))
+		}
 		return nil, fmt.Errorf("start postgres container: %w", err)
 	}
 
@@ -151,8 +189,23 @@ func (p *PostgresEnv) Close(_ context.Context) error {
 
 // StartRedis starts a pinned Redis container and returns a connected go-redis client.
 func StartRedis(ctx context.Context) (*RedisEnv, error) {
-	ctr, err := tcredis.Run(ctx, RedisImage)
+	return startWithRetries(ctx, "redis", startRedisOnce)
+}
+
+func startRedisOnce(ctx context.Context) (*RedisEnv, error) {
+	ctr, err := tcredis.Run(ctx, RedisImage,
+		testcontainers.WithWaitStrategyAndDeadline(containerStartupTimeout+hostPortTimeout,
+			wait.ForLog("Ready to accept connections").WithStartupTimeout(containerStartupTimeout),
+			wait.ForListeningPort("6379/tcp").WithStartupTimeout(hostPortTimeout),
+		),
+	)
 	if err != nil {
+		if ctr != nil {
+			if ep, epErr := ctr.PortEndpoint(ctx, "6379/tcp", ""); epErr == nil {
+				err = fmt.Errorf("%w (published at %s)", err, ep)
+			}
+			err = errors.Join(err, testcontainers.TerminateContainer(ctr))
+		}
 		return nil, fmt.Errorf("start redis container: %w", err)
 	}
 

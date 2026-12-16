@@ -135,7 +135,11 @@ apa pun.
 insert tiket (`ON CONFLICT (order_id, seq) DO NOTHING`, jadi pesan *berbeda* untuk order yang sama pun tidak menambah
 tiket), dan antrean email `ticket_emails`. (2) Setelah commit: klaim email dengan lease (`claimed_until`, default 2 menit;
 `attempts + 1`), kirim lewat SMTP, tandai `email_sent_at`. Pengiriman gagal melepas lease dan menyimpan `last_error`, lalu
-pesan ditolak; pesan yang dikirim ulang melewati langkah 1 dan hanya mengirim email yang belum terkirim.
+pesan ditolak; pesan yang dikirim ulang melewati langkah 1 dan hanya mengirim email yang belum terkirim. Bila lease
+masih dipegang delivery lain dan email belum terkirim, consumer mengembalikan `ticket.ErrEmailInProgress` (error
+sementara → retry W4-06), bukan ack: kalau pemegang lease mati tanpa melepasnya, retry berikutnya mengirim email setelah
+lease habis. Karena itu `TICKET_EMAIL_LEASE` harus lebih pendek dari jumlah `MQ_RETRY_DELAYS` (divalidasi saat start;
+default 2 m < 5 s + 30 s + 2 m).
 
 **Jaminan email: at-least-once.** Kalau worker mati setelah SMTP menerima email dan sebelum `email_sent_at` tersimpan,
 email dikirim ulang setelah lease habis. Email memakai `Message-ID` tetap per order (`tickets.<order_id>@warticket.local`)

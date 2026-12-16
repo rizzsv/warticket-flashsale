@@ -32,7 +32,7 @@ while IFS= read -r line || [ -n "$$line" ]; do \
 done < "$(ENV_FILE)"
 endef
 
-.PHONY: help run run-worker run-paysim mq-ping verify-summary build test cover test-integration test-e2e lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
+.PHONY: help run run-worker run-paysim mq-ping verify-summary build test cover test-integration test-resilience test-e2e lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
 
 help: ## Show available Make targets
 	@sh -c 'awk '\''BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?## / { printf "  %-18s %s\n", $$1, $$2 }'\'' $(MAKEFILE_LIST)'
@@ -68,6 +68,9 @@ cover: test ## Print coverage summary per function and generate coverage.html
 
 test-integration: ## Run Testcontainers integration tests (requires Docker only)
 	$(RACE_ENV) go test -race -tags=integration -cover ./...
+
+test-resilience: ## Run the W4-07 resilience suite alone: worker stopped, broker restarted, duplicates, poison (requires Docker only)
+	$(RACE_ENV) go test -race -tags=integration -count=1 -timeout 5m -v ./test/resilience/...
 
 # No -race here: bcrypt (cost 12, pure Go) takes ~5 s per hash under the race detector, which would push the
 # suite far past its 2-minute budget. The same code runs with -race in `make test` and `make test-integration`.

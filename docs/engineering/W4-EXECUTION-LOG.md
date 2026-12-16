@@ -12,8 +12,8 @@ Catatan eksekusi milestone W4 (`RIZ-27` … `RIZ-33`). Diperbarui setiap issue s
 | RIZ-29 | W4-03 Outbox relay | ✅ Done (PR #25, merge `9f95261`) |
 | RIZ-30 | W4-04 Consumer e-tiket + email | ✅ Done (PR #26, merge `0917809`) |
 | RIZ-31 | W4-05 Consumer rekap penjualan | ✅ Done (PR #27, merge `d8fba1c`) |
-| RIZ-32 | W4-06 Retry backoff & DLQ | 🟡 In Progress |
-| RIZ-33 | W4-07 Integration test ketahanan | ⬜ Backlog |
+| RIZ-32 | W4-06 Retry backoff & DLQ | ✅ Done (PR #28, merge `db07f0c`) |
+| RIZ-33 | W4-07 Integration test ketahanan | ✅ Done (PR #29, squash-merge) |
 
 ---
 
@@ -244,7 +244,7 @@ yang menyalakan container bersamaan (RIZ-31 menambah satu), Postgres `ticket` si
 ## RIZ-32 — W4-06 Retry dengan exponential backoff, DLQ & replay
 
 - **Branch:** `rizqsyafriano/riz-32-w4-06-retry-dengan-exponential-backoff` (dari `main` `d8fba1c`)
-- **Linear:** Backlog → In Progress (2026-12-17)
+- **Linear:** In Progress → Done (2026-12-17), PR #28 di-merge squash `db07f0c` (tree = head PR `92ac0d1`)
 - **Audit awal:** sisa W4 = RIZ-32 (In Progress) dan RIZ-33 (Backlog, diblokir RIZ-32); RIZ-27..31 Done dengan PR
   ter-merge. Keputusan C2/C3 di matriks dipakai apa adanya.
 - **Kode:** `internal/platform/mq` (`retry.go`, `dlq.go`, publish mandatory + `ErrUnroutable`), `internal/messaging`
@@ -282,3 +282,44 @@ Semua file dikembalikan byte-identik (`cmp`), cadangan di scratchpad dihapus.
   `depth 0`; `POST …/replay` → 200 `replayed 0` + log WARN `dead-letter queue replayed` dengan `admin_id`;
   antrean tak dikenal → 404. Proses dihentikan SIGTERM; 0 ERROR, 0 kredensial di log. Mailpit dev tidak dimatikan
   (skenario Mailpit mati dibuktikan di Testcontainers).
+
+## RIZ-33 — W4-07 Integration test ketahanan queue & worker
+
+- **Branch:** `rizqsyafriano/riz-33-w4-07-integration-test-queue-worker` (dari `main` `db07f0c`)
+- **Linear:** Backlog → In Progress → Done setelah merge PR #29 (2026-12-17)
+- **Kode:** `test/resilience/resilience_test.go` (4 skenario, worker asli in-process), `make test-resilience`,
+  README § Ketahanan. Perbaikan produk: `ticket.ErrEmailInProgress` + validasi config lease vs retry. Test infra:
+  start ulang container Postgres/Redis bila port host tidak bisa dihubungi.
+
+### Temuan: email bisa hilang bila worker mati saat memegang lease (celah W4-04)
+
+Delivery yang menemukan lease email masih dipegang delivery lain dulu di-ack (dianggap "sedang dikirim"). Bila
+pemegang lease mati keras (OOM/kill) sebelum `email_sent_at` atau pelepasan lease, tidak ada pesan yang tersisa
+untuk mengirim email setelah lease habis → email hilang selamanya. Diperbaiki: consumer mengembalikan
+`ticket.ErrEmailInProgress` (error sementara) → retry W4-06 → setelah lease habis email terkirim. Agar retry
+pasti melewati lease, config menolak `TICKET_EMAIL_LEASE` ≥ jumlah `MQ_RETRY_DELAYS` (default 2 m < 2 m 35 s).
+Dibuktikan `TestIntegrationEmailLeaseOfACrashedWorkerIsRetriedNotLost` (mutasi R4).
+
+### Gate: 5× berturut-turut
+
+| Putaran | Hasil | Penyebab / tindakan |
+|---|---|---|
+| 1 | 4/5 (run 3 gagal sebelum test mana pun jalan) | `start postgres container: … external check: dial: context deadline exceeded` setelah 180 s: port host acak Docker Desktop (WSL 2) tidak bisa dihubungi walau DB siap. testutil: cek port 45 s lalu container baru (maks 3) |
+| 2 | 4/5 (run 5 gagal sebelum test mana pun jalan) | Hal yang sama pada Redis. Retry dibuat generik (`startWithRetries`) untuk Postgres dan Redis, error menyebut port |
+| 3 | **5/5** lulus berturut-turut, 0 DATA RACE, 82–115 s per run | Run 4 memakai retry sekali (Redis `localhost:33662` tak terjangkau → container baru) |
+
+Semua kegagalan terjadi saat container start, tidak pernah di skenario; di 14 run yang sampai ke test, 56/56
+skenario lulus.
+
+### Mutation test
+
+| Mutasi | Hasil |
+|---|---|
+| R1: relay menandai publish gagal sebagai terkirim | Tertangkap: `TestResilienceBrokerRestartDuringRelay` (event hilang, timeout 90 s) |
+| R2: report mengabaikan `processed_messages` | Tertangkap: `TestResilienceManualDuplicatesChangeNothing` (rekap dobel) |
+| R3: error permanen di-retry | Tertangkap: `TestResiliencePoisonMessageGoesToTheDeadLetterQueue` (reason `retries-exhausted`) |
+| R4: `ErrEmailInProgress` dikembalikan jadi ack | Tertangkap: `TestIntegrationEmailLeaseOfACrashedWorkerIsRetriedNotLost` |
+| R5: pesan in-flight di-ack (bukan requeue) saat shutdown | **Lolos** dari skenario 1 (handler nyata biasanya selesai sebelum melihat cancel; ack setelah sukses tetap benar). Tertangkap deterministik oleh `TestIntegrationShutdownRequeuesInFlightMessage` (W4-01) di `make test-integration` |
+| R6: validasi lease vs retry dihapus | Tertangkap: config `TestParse` |
+
+Semua file dikembalikan byte-identik (`cmp`), cadangan dihapus.
