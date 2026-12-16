@@ -304,6 +304,15 @@ func TestParse(t *testing.T) {
 			errContains: "MQ_RETRY_DELAYS",
 		},
 		{
+			name: "TICKET_EMAIL_LEASE not shorter than the retries",
+			mutate: func(m map[string]string) {
+				m["MQ_RETRY_DELAYS"] = "5s,30s,2m"
+				m["TICKET_EMAIL_LEASE"] = "2m35s"
+			},
+			wantErr:     true,
+			errContains: "TICKET_EMAIL_LEASE must be shorter than the sum of MQ_RETRY_DELAYS",
+		},
+		{
 			name: "empty MQ_RETRY_DELAYS means the default",
 			mutate: func(m map[string]string) {
 				m["MQ_RETRY_DELAYS"] = ""
@@ -327,6 +336,8 @@ func TestParse(t *testing.T) {
 			name: "custom MQ_RETRY_DELAYS",
 			mutate: func(m map[string]string) {
 				m["MQ_RETRY_DELAYS"] = "250ms,1s"
+				m["SMTP_TIMEOUT"] = "500ms"
+				m["TICKET_EMAIL_LEASE"] = "1s"
 			},
 			assertCfg: func(t *testing.T, cfg Config) {
 				t.Helper()

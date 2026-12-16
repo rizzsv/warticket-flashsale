@@ -44,6 +44,12 @@ const (
 // dead-letter queue without retries (W4-06).
 var ErrOrderNotPaid = fmt.Errorf("order is not paid: %w", mq.ErrPermanent)
 
+// ErrEmailInProgress means another delivery holds the lease on the order's ticket email and it is not sent yet.
+// It is transient: the message is retried (W4-06), and once the holder has sent the email, or its lease has
+// expired because it crashed, a later attempt finishes. Acknowledging instead would lose the email whenever the
+// holder dies between claiming and marking (W4-07).
+var ErrEmailInProgress = errors.New("ticket email is being sent by another delivery")
+
 // DB is what the consumers need from PostgreSQL; *pgxpool.Pool implements it.
 type DB interface {
 	postgres.Beginner
@@ -183,7 +189,15 @@ func (i *Issuer) sendEmail(ctx context.Context, orderID uuid.UUID) error {
 		OrderID: orderID, LeaseSeconds: i.cfg.EmailLease.Seconds(),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		// Sent already, or leased by another delivery that may have died before releasing.
+		state, err := q.GetTicketEmail(ctx, orderID)
+		if err != nil {
+			return fmt.Errorf("read ticket email state: %w", err)
+		}
+		if state.EmailSentAt.Valid {
+			return nil
+		}
+		return ErrEmailInProgress
 	}
 	if err != nil {
 		return fmt.Errorf("claim ticket email: %w", err)

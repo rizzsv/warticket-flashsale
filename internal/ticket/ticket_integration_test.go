@@ -269,8 +269,14 @@ func TestIntegrationConcurrentDuplicatesIssueOnce(t *testing.T) {
 	}
 	wg.Wait()
 	close(errs)
+	// Deliveries that find the email lease taken report ErrEmailInProgress (W4-07): the broker retries them, and
+	// by then the email is sent, so they finish without sending again.
+	busy := 0
 	for err := range errs {
-		if err != nil {
+		switch {
+		case errors.Is(err, ticket.ErrEmailInProgress):
+			busy++
+		case err != nil:
 			t.Fatal(err)
 		}
 	}
@@ -279,6 +285,59 @@ func TestIntegrationConcurrentDuplicatesIssueOnce(t *testing.T) {
 	}
 	if n := len(emailsTo(t, p.UserEmail)); n != 1 {
 		t.Fatalf("%d emails, want 1", n)
+	}
+	for range busy { // the retries
+		if err := issuer.Handle(context.Background(), d); err != nil {
+			t.Fatalf("retry after the email was sent: %v", err)
+		}
+	}
+	if n := len(emailsTo(t, p.UserEmail)); n != 1 {
+		t.Fatalf("%d emails after retries, want 1", n)
+	}
+	t.Logf("%d of 8 concurrent deliveries found the email in progress", busy)
+}
+
+// W4-07: a worker that claimed the email lease and then died (no release, no mark) must not cost the email. The
+// redelivery fails with ErrEmailInProgress while the lease runs, so it is retried rather than acknowledged; once
+// the lease has expired, a retry sends the email.
+func TestIntegrationEmailLeaseOfACrashedWorkerIsRetriedNotLost(t *testing.T) {
+	reset(t)
+	p := paidOrder(t, 1, "PAID")
+	issuer := ticket.NewIssuer(pg.Pool, smtpMailer(t), ticket.IssuerConfig{}, quiet())
+	d, _ := message(t, uuid.NewString(), p)
+	ctx := context.Background()
+	// The crashed worker: tickets issued and the lease claimed, then nothing.
+	if _, err := pg.Pool.Exec(ctx, `INSERT INTO processed_messages (consumer, message_id) VALUES ($1, $2)`,
+		ticket.ConsumerTicket, d.MessageID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `INSERT INTO tickets (id, order_id, seq, event_id, category_id, code, qr_png)
+		VALUES ($1, $2, 1, $3, $4, 'ABCDEFGHJKLMNPQR', '\x89')`, uuid.New(), p.OrderID, p.Items[0].EventID, p.Items[0].CategoryID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `INSERT INTO ticket_emails (order_id, recipient, attempts, claimed_until)
+		VALUES ($1, $2, 1, now() + interval '2 minutes')`, p.OrderID, p.UserEmail); err != nil {
+		t.Fatal(err)
+	}
+	if err := issuer.Handle(ctx, d); !errors.Is(err, ticket.ErrEmailInProgress) || errors.Is(err, mq.ErrPermanent) {
+		t.Fatalf("redelivery under a live lease: err = %v, want transient ErrEmailInProgress", err)
+	}
+	if n := len(emailsTo(t, p.UserEmail)); n != 0 {
+		t.Fatalf("%d emails while the lease is held", n)
+	}
+	// The lease runs out (the retry delays add up to more than TICKET_EMAIL_LEASE by default).
+	if _, err := pg.Pool.Exec(ctx, `UPDATE ticket_emails SET claimed_until = now() - interval '1 second' WHERE order_id = $1`,
+		p.OrderID); err != nil {
+		t.Fatal(err)
+	}
+	if err := issuer.Handle(ctx, d); err != nil {
+		t.Fatalf("retry after the lease expired: %v", err)
+	}
+	if n := len(emailsTo(t, p.UserEmail)); n != 1 {
+		t.Fatalf("%d emails, want 1", n)
+	}
+	if count(t, `SELECT count(*) FROM tickets WHERE order_id = $1`, p.OrderID) != 1 {
+		t.Fatal("tickets issued again")
 	}
 }
 
