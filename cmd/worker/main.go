@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/rizzsv/warticket-flashsale/internal/catalog"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/idempotency"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
@@ -74,9 +76,24 @@ func run() error {
 		log,
 	)
 
-	if err := sweeper.Run(ctx); err != nil {
-		log.Error("worker exited with error", slog.String("error", err.Error()))
+	idemStore, err := idempotency.NewPostgresStore(pgPool, cfg.IdempotencyTTL, cfg.IdempotencyLockTimeout)
+	if err != nil {
 		return err
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		idempotency.RunCleanup(ctx, idemStore, cfg.IdempotencyCleanupInterval, log)
+	}()
+
+	runErr := sweeper.Run(ctx)
+	stop()
+	wg.Wait()
+	if runErr != nil {
+		log.Error("worker exited with error", slog.String("error", runErr.Error()))
+		return runErr
 	}
 
 	log.Info("worker shutdown complete")

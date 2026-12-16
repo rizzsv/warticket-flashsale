@@ -44,6 +44,9 @@ func TestParse(t *testing.T) {
 				if cfg.SweeperBatchSize != 100 {
 					t.Errorf("expected SweeperBatchSize 100, got %d", cfg.SweeperBatchSize)
 				}
+				if cfg.IdempotencyTTL != 24*time.Hour || cfg.IdempotencyLockTimeout != time.Minute || cfg.IdempotencyCleanupInterval != time.Hour {
+					t.Errorf("unexpected idempotency defaults: %s/%s/%s", cfg.IdempotencyTTL, cfg.IdempotencyLockTimeout, cfg.IdempotencyCleanupInterval)
+				}
 				if cfg.ShutdownTimeout != 15*time.Second {
 					t.Errorf("expected ShutdownTimeout 15s, got %s", cfg.ShutdownTimeout)
 				}
@@ -149,6 +152,30 @@ func TestParse(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "LOG_FORMAT",
+		},
+		{
+			name: "invalid IDEMPOTENCY_TTL non-positive",
+			mutate: func(m map[string]string) {
+				m["IDEMPOTENCY_TTL"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "IDEMPOTENCY_TTL",
+		},
+		{
+			name: "invalid IDEMPOTENCY_LOCK_TIMEOUT non-positive",
+			mutate: func(m map[string]string) {
+				m["IDEMPOTENCY_LOCK_TIMEOUT"] = "-1s"
+			},
+			wantErr:     true,
+			errContains: "IDEMPOTENCY_LOCK_TIMEOUT",
+		},
+		{
+			name: "invalid IDEMPOTENCY_CLEANUP_INTERVAL non-positive",
+			mutate: func(m map[string]string) {
+				m["IDEMPOTENCY_CLEANUP_INTERVAL"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "IDEMPOTENCY_CLEANUP_INTERVAL",
 		},
 		{
 			name: "invalid SWEEPER_INTERVAL non-positive",

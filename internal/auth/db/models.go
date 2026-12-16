@@ -24,12 +24,16 @@ type Event struct {
 }
 
 type IdempotencyKey struct {
-	Key          string
-	UserID       uuid.UUID
-	RequestHash  string
-	ResponseCode int32
-	ResponseBody []byte
-	CreatedAt    time.Time
+	Key             string
+	UserID          uuid.UUID
+	RequestHash     string
+	ResponseCode    pgtype.Int4
+	ResponseBody    []byte
+	CreatedAt       time.Time
+	Status          string
+	LockToken       uuid.UUID
+	LockedAt        time.Time
+	ResponseHeaders []byte
 }
 
 type Order struct {
