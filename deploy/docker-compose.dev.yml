@@ -35,6 +35,37 @@ services:
     networks:
       - warticket_dev
 
+  # Payment gateway simulator (W3-03). Webhooks go to the API running on the host (`make run`), so the
+  # API must advertise PAYMENT_CALLBACK_URL=http://host.docker.internal:8082/v1/webhooks/payment.
+  paysim:
+    build:
+      context: ..
+      dockerfile: deploy/paysim.Dockerfile
+    image: warticket-paysim:dev
+    container_name: warticket-paysim
+    restart: unless-stopped
+    environment:
+      PAYSIM_PORT: "8090"
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?PAYMENT_WEBHOOK_SECRET is required}
+      AUTO_PAY: ${AUTO_PAY:-false}
+      DUPLICATE_RATE: ${DUPLICATE_RATE:-0.1}
+      FAIL_RATE: ${FAIL_RATE:-0}
+      DELAY_MAX: ${DELAY_MAX:-3s}
+      WEBHOOK_MAX_ATTEMPTS: ${WEBHOOK_MAX_ATTEMPTS:-5}
+      LOG_LEVEL: ${PAYSIM_LOG_LEVEL:-info}
+    ports:
+      - "${PAYSIM_PORT:-8090}:8090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "/paysim", "-healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    networks:
+      - warticket_dev
+
 volumes:
   postgres_data:
 
