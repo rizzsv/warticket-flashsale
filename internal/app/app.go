@@ -30,6 +30,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/webhooksig"
 	"github.com/rizzsv/warticket-flashsale/internal/reconcile"
+	"github.com/rizzsv/warticket-flashsale/internal/report"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
 	"github.com/rizzsv/warticket-flashsale/internal/ticket"
@@ -127,6 +128,7 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 		resvHandler.RegisterRoutes(r, requireAuth)
 		orderHandler.RegisterRoutes(r, requireAuth, idem.Handler)
 		ticket.NewHandler(ticket.NewReader(d.Pool), log).RegisterRoutes(r, requireAuth)
+		report.NewHandler(report.NewStore(d.Pool), log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
 		webhookHandler.RegisterRoutes(r)
 	}), nil
 }
@@ -172,7 +174,8 @@ func RunWorker(ctx context.Context, d Deps) error {
 			EmailLease: cfg.TicketEmailLease, SendTimeout: cfg.SMTPTimeout + 5*time.Second,
 		}, log)
 		confirmer := ticket.NewConfirmer(d.Pool, log)
-		wg.Add(2)
+		reporter := report.NewReporter(d.Pool, log) // W4-05: sales read model
+		wg.Add(3)
 		go func() {
 			defer wg.Done()
 			d.MQ.Consume(ctx, messaging.QueueOrderPaidTicket, issuer.Handle)
@@ -180,6 +183,10 @@ func RunWorker(ctx context.Context, d Deps) error {
 		go func() {
 			defer wg.Done()
 			d.MQ.Consume(ctx, messaging.QueueOrderPaidConfirm, confirmer.Handle)
+		}()
+		go func() {
+			defer wg.Done()
+			d.MQ.Consume(ctx, messaging.QueueOrderPaidReport, reporter.Handle)
 		}()
 
 		// W4-03: publish committed outbox rows to RabbitMQ.
