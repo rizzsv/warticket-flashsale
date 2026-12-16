@@ -7,8 +7,8 @@ Catatan eksekusi milestone W3 (`RIZ-21` … `RIZ-26`). Diperbarui setiap issue s
 | Issue | Judul | Status |
 |---|---|---|
 | RIZ-21 | W3-01 Middleware Idempotency-Key | ✅ Done (Linear Done, diverifikasi ulang 2026-12-16) |
-| RIZ-22 | W3-02 Transactional Checkout API | 🟡 PR #17 ditahan owner → audit selesai, menunggu approval merge |
-| RIZ-23 | W3-03 Payment Gateway Simulator | ⬜ Belum mulai |
+| RIZ-22 | W3-02 Transactional Checkout API | ✅ Done (PR #17, merge `bd21bac`, owner approval eksplisit) |
+| RIZ-23 | W3-03 Payment Gateway Simulator | 🟡 PR dibuka (lihat bagian RIZ-23) |
 | RIZ-24 | W3-04 Payment Webhook | ⬜ Belum mulai |
 | RIZ-25 | W3-05 Stock Reconciliation | ⬜ Belum mulai |
 | RIZ-26 | W3-06 E2E Test Suite | ⬜ Belum mulai |
@@ -221,3 +221,76 @@ Kriteria Linear RIZ-23 tidak mensyaratkannya, jadi ini dicatat sebagai keputusan
 exit 0 (15/15 paket ok) · `-race -count=5` pada test audit + konkurensi checkout exit 0, tanpa `DATA RACE` · suite RIZ-21
 (`internal/platform/idempotency`, integration + race) ok, 34 test/subtest PASS · 0 FAIL/SKIP di paket `order` dan
 `idempotency`.
+
+### Merge RIZ-22 (2026-12-16)
+
+PR #17 di-squash-merge setelah approval eksplisit owner dengan `--match-head-commit 797c53d`. Merge commit `bd21bac`
+(parent `500aca3`) punya tree yang identik byte-per-byte dengan head yang diaudit. `main` lokal = `origin/main`; branch
+RIZ-22 dihapus. Linear RIZ-22 → Done. Owner memutuskan C6 = opsi 1 (simulator wajib menghormati `Idempotency-Key`).
+
+---
+
+## Audit sisa W3 (2026-12-16, sebelum RIZ-23)
+
+Owner memberi wewenang eksekusi otonom untuk RIZ-23..26, termasuk squash-merge setelah semua gate lulus. Seluruh W3
+dibaca ulang langsung di Linear dan repository. Tabel dependensi dan konflik baru C7–C9 ada di
+`W3-REQUIREMENTS-MATRIX.md`. Baseline terverifikasi:
+- `main` = `origin/main` = `bd21bac`, working tree bersih, tanpa stash, tanpa branch atau PR lain.
+- Distro Ubuntu (home, `GOCACHE`, `GOMODCACHE`) di `D:\WSL\Ubuntu`, data Docker di `E:\docker\wsl`, `/tmp` tmpfs.
+
+---
+
+## RIZ-23 — W3-03 Payment gateway simulator
+
+- **Linear:** In Progress (2026-12-16)
+- **Branch:** `rizqsyafriano/riz-23-w3-03-payment-gateway-simulator` (dari `main` `bd21bac`)
+- **Migrasi:** tidak ada
+
+### File
+
+| File | Keterangan |
+|---|---|
+| `internal/platform/webhooksig/` | `Signer.Sign` / `Signer.Verify`: HMAC-SHA256 atas `timestamp + "." + raw body`, `hmac.Equal`, toleransi ±5 menit, timestamp kanonik, secret ≥ 32 byte. Dipakai ulang RIZ-24. |
+| `internal/paysim/intents.go` | `IntentStore` di memori (map + mutex): C6, satu `Idempotency-Key` → satu intent; payload beda → `ErrKeyReused`; settle sekali |
+| `internal/paysim/webhook.go` | `Dispatcher`: delay, kirim ber-tanda-tangan, retry non-2xx sampai `WEBHOOK_MAX_ATTEMPTS` dengan backoff eksponensial (cap 30 s), tanda tangan ulang per percobaan, `http.Client` sendiri tanpa redirect, shutdown graceful |
+| `internal/paysim/server.go` | `POST /intents`, `POST /intents/{ref}/pay?result=`, `GET /healthz`; chaos `AUTO_PAY`, `FAIL_RATE`, `DUPLICATE_RATE`, `DELAY_MAX`; random dari `crypto/rand` (diinjeksi di test) |
+| `internal/paysim/config.go` | Env + validasi (rate di [0,1], secret tidak pernah ditampilkan) |
+| `cmd/paysim/main.go` | Entrypoint + `-healthcheck` (image distroless tanpa shell) |
+| `deploy/paysim.Dockerfile`, `.dockerignore`, `deploy/docker-compose.dev.yml` | Service `paysim` terpisah, non-root, health check, `host.docker.internal` ke API di host |
+| `Makefile`, `.env.example`, `README.md` | `run-paysim`, `build` ikut `paysim`, env simulator, bagian *Payment Gateway Simulator* |
+
+### Hasil verifikasi
+
+| Gate | Perintah | Hasil |
+|---|---|---|
+| gofmt / goimports | `gofmt -l .`, `goimports -l -local … .` | tanpa output |
+| vet | `go vet ./...` + `-tags=integration` | exit 0 |
+| lint | `make lint` + `--build-tags=integration` | exit 0. Temuan awal `bodyclose` (helper test mengembalikan `*http.Response` yang body-nya sudah ditutup) dan gosec G101 (nama konstanta fixture) diperbaiki di kode, tanpa `nolint`. |
+| build | `make build` | exit 0 (`api`, `worker`, `paysim`) |
+| sqlc | `sqlc generate` | tidak ada diff |
+| unit + race | `make test` | exit 0; 16 paket ok, 0 FAIL; `paysim` 95.4 %, `webhooksig` 100 % |
+| flakiness | `go test -race -count=10 ./internal/paysim/ ./internal/platform/webhooksig/` | exit 0 |
+| integration + race | `go test -race -tags=integration -count=1 -p 4 ./...` | exit 0; 17 paket ok, 0 FAIL; tanpa `DATA RACE` |
+| Docker Compose | `docker compose … up -d --build --wait paysim` | container `healthy`; image 17.3 MB |
+| alur nyata di container | intent → replay key sama → pay → webhook ke receiver Python di host | HMAC diverifikasi independen dengan Python `hmac` → `signature_valid: true`. Replay → `200` + `Idempotent-Replayed: true` + `payment_ref` sama. Retry nyata terlihat: percobaan 1 timeout lewat bridge host, percobaan 2 diterima `200`. |
+
+Container uji dihapus setelah verifikasi (`compose rm -sf paysim`). Container dev `warticket-postgres` dan
+`warticket-redis` tidak disentuh. Image `golang:1.26.8-alpine` (build stage) tersimpan di data Docker E:.
+
+### Keputusan
+
+- **C6:** key sama + payload sama → intent sama (`200` + `Idempotent-Replayed`); payload beda → `422`
+  `IDEMPOTENCY_KEY_REUSED` (sama dengan kontrak RIZ-21); tanpa key → tanpa dedup (header opsional, dokumentasi di README).
+- `paid_at` = `null` untuk `FAILED` (field tetap ada sesuai daftar payload Linear).
+- Duplikat memakai byte body yang sama dan delay acak sendiri, sehingga bisa datang sebelum, sesudah, atau bersamaan.
+
+### Keterbatasan
+
+- Intent di memori hilang saat simulator restart (sesuai langkah 1 Linear; simulator bukan sistem pembayaran).
+- Webhook tertunda dibatalkan bila shutdown melewati `SHUTDOWN_TIMEOUT` (dicatat di log `WARN`).
+- `PAYMENT_CALLBACK_URL` di `.env.example` diubah ke `host.docker.internal` agar simulator di container bisa mencapai API
+  di host. Default kode tetap `localhost` untuk `make run-paysim`.
+
+### Next dependency
+
+RIZ-24 (webhook `POST /v1/webhooks/payment`) memakai `webhooksig.Signer.Verify` dan payload `Event` ini.

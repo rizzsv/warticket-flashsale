@@ -1,0 +1,10 @@
+# Keep the build context small and free of secrets.
+.git
+.env
+.env.*
+!.env.example
+bin/
+coverage*
+*.out
+loadtest/
+docs/
