@@ -48,8 +48,10 @@ type Order struct {
 	Version       int32
 	PayBefore     time.Time
 	CheckoutKey   string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// PaidAt is when the gateway confirmed payment (PAID or PAID_AFTER_EXPIRY); nil otherwise.
+	PaidAt    *time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Item represents a line item within an order.
@@ -315,7 +317,16 @@ func mapOrder(row orderdb.Order) Order {
 		Version:       row.Version,
 		PayBefore:     row.PayBefore,
 		CheckoutKey:   row.CheckoutKey.String,
+		PaidAt:        timePtr(row.PaidAt),
 		CreatedAt:     row.CreatedAt,
 		UpdatedAt:     row.UpdatedAt,
 	}
+}
+
+func timePtr(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	v := t.Time.UTC()
+	return &v
 }

@@ -48,6 +48,7 @@ type Order struct {
 	UpdatedAt     time.Time
 	PayBefore     time.Time
 	CheckoutKey   pgtype.Text
+	PaidAt        pgtype.Timestamptz
 }
 
 type OrderItem struct {
@@ -66,6 +67,15 @@ type OutboxEvent struct {
 	Payload       []byte
 	CreatedAt     time.Time
 	PublishedAt   pgtype.Timestamptz
+}
+
+type ProcessedWebhook struct {
+	EventID     string
+	PaymentRef  string
+	OrderID     uuid.UUID
+	EventStatus string
+	Outcome     pgtype.Text
+	ReceivedAt  time.Time
 }
 
 type Reservation struct {
