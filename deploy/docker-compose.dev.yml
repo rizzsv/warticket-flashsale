@@ -59,6 +59,25 @@ services:
     networks:
       - warticket_dev
 
+  # SMTP mock for ticket emails (W4-04): the worker sends to SMTP 1025; read the mail at http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    container_name: warticket-mailpit
+    restart: unless-stopped
+    environment:
+      MP_MAX_MESSAGES: "5000"
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    networks:
+      - warticket_dev
+
   # Payment gateway simulator (W3-03). Webhooks go to the API running on the host (`make run`), so the
   # API must advertise PAYMENT_CALLBACK_URL=http://host.docker.internal:8082/v1/webhooks/payment.
   paysim:

@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"slices"
 	"strings"
@@ -62,6 +63,15 @@ type Config struct {
 	OutboxPublishTimeout  time.Duration `env:"OUTBOX_PUBLISH_TIMEOUT" envDefault:"5s"`
 	OutboxRetention       time.Duration `env:"OUTBOX_RETENTION" envDefault:"168h"`
 	OutboxCleanupInterval time.Duration `env:"OUTBOX_CLEANUP_INTERVAL" envDefault:"1h"`
+
+	// SMTP for ticket emails sent by the worker (W4-04). Defaults point at Mailpit from the dev compose file.
+	// SMTP_TLS_POLICY is none, opportunistic (STARTTLS when offered) or mandatory.
+	SMTPHost         string        `env:"SMTP_HOST" envDefault:"localhost"`
+	SMTPPort         int           `env:"SMTP_PORT" envDefault:"1025"`
+	SMTPFrom         string        `env:"SMTP_FROM" envDefault:"WarTicket <tiket@warticket.local>"`
+	SMTPTLSPolicy    string        `env:"SMTP_TLS_POLICY" envDefault:"opportunistic"`
+	SMTPTimeout      time.Duration `env:"SMTP_TIMEOUT" envDefault:"10s"`
+	TicketEmailLease time.Duration `env:"TICKET_EMAIL_LEASE" envDefault:"2m"`
 }
 
 // Load parses configuration from the OS environment and validates all values.
@@ -129,6 +139,22 @@ func (c Config) validate() error {
 		if d <= 0 {
 			errs = append(errs, fmt.Errorf("%s must be positive, got %s", name, d))
 		}
+	}
+	if strings.TrimSpace(c.SMTPHost) == "" {
+		errs = append(errs, errors.New("SMTP_HOST must not be empty"))
+	}
+	if c.SMTPPort < 1 || c.SMTPPort > 65535 {
+		errs = append(errs, fmt.Errorf("SMTP_PORT must be between 1 and 65535, got %d", c.SMTPPort))
+	}
+	if _, err := mail.ParseAddress(c.SMTPFrom); err != nil {
+		errs = append(errs, fmt.Errorf("SMTP_FROM must be an email address, got %q", c.SMTPFrom))
+	}
+	if p := c.SMTPTLSPolicy; p != "none" && p != "opportunistic" && p != "mandatory" {
+		errs = append(errs, fmt.Errorf("SMTP_TLS_POLICY must be none, opportunistic or mandatory, got %q", p))
+	}
+	if c.SMTPTimeout <= 0 || c.TicketEmailLease <= c.SMTPTimeout {
+		errs = append(errs, fmt.Errorf("SMTP_TIMEOUT must be positive and shorter than TICKET_EMAIL_LEASE, got %s and %s",
+			c.SMTPTimeout, c.TicketEmailLease))
 	}
 	if c.OutboxBatchSize < 1 || c.OutboxBatchSize > 1000 {
 		errs = append(errs, fmt.Errorf("OUTBOX_BATCH_SIZE must be between 1 and 1000, got %d", c.OutboxBatchSize))

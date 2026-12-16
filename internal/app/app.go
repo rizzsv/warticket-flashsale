@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -31,6 +32,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/reconcile"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
+	"github.com/rizzsv/warticket-flashsale/internal/ticket"
 )
 
 // Deps are the connections and settings shared by the API and the worker.
@@ -124,6 +126,7 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 		reconcile.NewHandler(reconciler, log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
 		resvHandler.RegisterRoutes(r, requireAuth)
 		orderHandler.RegisterRoutes(r, requireAuth, idem.Handler)
+		ticket.NewHandler(ticket.NewReader(d.Pool), log).RegisterRoutes(r, requireAuth)
 		webhookHandler.RegisterRoutes(r)
 	}), nil
 }
@@ -158,6 +161,27 @@ func RunWorker(ctx context.Context, d Deps) error {
 
 	var wg sync.WaitGroup
 	if d.MQ != nil {
+		// W4-04: order.paid consumers. Ticket emails go to SMTP (Mailpit in development).
+		mailer, err := ticket.NewSMTPMailer(ticket.SMTPConfig{
+			Host: cfg.SMTPHost, Port: cfg.SMTPPort, From: cfg.SMTPFrom, TLSPolicy: cfg.SMTPTLSPolicy, Timeout: cfg.SMTPTimeout,
+		})
+		if err != nil {
+			return err
+		}
+		issuer := ticket.NewIssuer(d.Pool, mailer, ticket.IssuerConfig{
+			EmailLease: cfg.TicketEmailLease, SendTimeout: cfg.SMTPTimeout + 5*time.Second,
+		}, log)
+		confirmer := ticket.NewConfirmer(d.Pool, log)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			d.MQ.Consume(ctx, messaging.QueueOrderPaidTicket, issuer.Handle)
+		}()
+		go func() {
+			defer wg.Done()
+			d.MQ.Consume(ctx, messaging.QueueOrderPaidConfirm, confirmer.Handle)
+		}()
+
 		// W4-03: publish committed outbox rows to RabbitMQ.
 		relay := outbox.NewRelay(d.Pool, d.MQ, outbox.RelayConfig{
 			PollInterval: cfg.OutboxPollInterval, BatchSize: cfg.OutboxBatchSize, PublishTimeout: cfg.OutboxPublishTimeout,
