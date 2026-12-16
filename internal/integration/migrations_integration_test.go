@@ -17,8 +17,8 @@ import (
 // TestIntegrationMigrationsRollBackAndReapply runs on its own fresh PostgreSQL container (the shared stack is
 // left untouched). It steps every migration down to version 0 and back up, checks that 000004 keeps existing
 // orders on rollback and backfills pay_before on re-apply, and that 000005 refuses to roll back over an order
-// that still needs a refund decision (PAID_AFTER_EXPIRY) without changing anything, and that 000006 rolls back
-// and re-applies on its own.
+// that still needs a refund decision (PAID_AFTER_EXPIRY) without changing anything, that 000006 rolls back
+// and re-applies on its own, and that 000007 (outbox order-event rules) rolls back and re-applies.
 func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -44,8 +44,8 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	})
 
 	latest, dirty, err := m.Version()
-	if err != nil || dirty || latest < 6 {
-		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 6", latest, dirty, err)
+	if err != nil || dirty || latest < 7 {
+		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 7", latest, dirty, err)
 	}
 
 	columnExists := func(table, column string) bool {
@@ -95,6 +95,51 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 			t.Fatal(err)
 		}
 		return ok
+	}
+
+	indexExists := func(name string) bool {
+		t.Helper()
+		var n int
+		if err := pg.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE indexname = $1`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	insertOrderEvent := func(eventType string) error {
+		_, err := pg.Pool.Exec(ctx, `INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
+			VALUES ($1, 'order', $2, $3, '{"version": 1}')`, uuid.New(), orderID, eventType)
+		return err
+	}
+
+	// 000007: one event per type per order, object payloads. Down keeps the outbox rows and lifts both rules.
+	stepTo(7)
+	if err := insertOrderEvent("order.created"); err != nil {
+		t.Fatalf("insert order event: %v", err)
+	}
+	if err := insertOrderEvent("order.created"); err == nil {
+		t.Fatal("a second order.created for one order must violate uq_outbox_events_order_event")
+	}
+	stepTo(6)
+	if indexExists("uq_outbox_events_order_event") {
+		t.Fatal("000007 down must drop uq_outbox_events_order_event")
+	}
+	var outboxRows int
+	if err := pg.Pool.QueryRow(ctx, `SELECT count(*) FROM outbox_events WHERE aggregate_id = $1`, orderID).Scan(&outboxRows); err != nil || outboxRows != 1 {
+		t.Fatalf("000007 down must keep outbox rows: %d %v", outboxRows, err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
+		VALUES ($1, 'order', $2, 'legacy', '[1]')`, uuid.New(), orderID); err != nil {
+		t.Fatalf("at 000006 a non-object payload is allowed: %v", err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `DELETE FROM outbox_events WHERE event_type = 'legacy'`); err != nil {
+		t.Fatal(err)
+	}
+	stepTo(7)
+	if !indexExists("uq_outbox_events_order_event") {
+		t.Fatal("000007 re-apply must recreate uq_outbox_events_order_event")
+	}
+	if _, err := pg.Pool.Exec(ctx, `DELETE FROM outbox_events WHERE aggregate_id = $1`, orderID); err != nil {
+		t.Fatal(err)
 	}
 
 	// 000006: the reconciliation audit table rolls back on its own and comes back empty.
@@ -190,8 +235,9 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	}
 	stepTo(latest)
 	if !columnExists("orders", "pay_before") || !columnExists("orders", "checkout_key") ||
-		!columnExists("orders", "paid_at") || !tableExists("processed_webhooks") || !tableExists("stock_discrepancies") {
-		t.Fatal("latest schema must contain pay_before, checkout_key, paid_at, processed_webhooks and stock_discrepancies")
+		!columnExists("orders", "paid_at") || !tableExists("processed_webhooks") || !tableExists("stock_discrepancies") ||
+		!indexExists("uq_outbox_events_order_event") {
+		t.Fatal("latest schema must contain pay_before, checkout_key, paid_at, processed_webhooks, stock_discrepancies and the outbox rules")
 	}
 	if v, dirty, err := m.Version(); err != nil || dirty || v != latest {
 		t.Fatalf("final version=%d dirty=%v err=%v, want %d", v, dirty, err, latest)
