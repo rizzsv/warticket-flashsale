@@ -141,26 +141,26 @@ stricter superset of Linear's `method + path + body`.
 | Migration up/down | DoD standar | `migrations/000006_stock_discrepancies.{up,down}.sql` | `TestIntegrationMigrationsRollBackAndReapply` (6→5 drops only the table, 5→6) | ✅ |
 | DoD: ADR-002 "Kalau Redis mati" section updated | DoD | ADR-002 §7 (formula, direction of drift, actions, residual risk C9) + `reservation-flow.md` edge cases #5, #19, #20 | doc diff | ✅ |
 
-## RIZ-26 — W3-06 Test e2e checkout: double submit, webhook dobel & telat · 🟡 PR open
+## RIZ-26 — W3-06 Test e2e checkout: double submit, webhook dobel & telat · ✅ Done (PR #21, `8e8fea2`)
 
 | Requirement | Acceptance criterion | Implementation | Test evidence | Status |
 |---|---|---|---|---|
-| Real API over HTTP (`httptest.NewServer`) + containers + payment simulator, build tag `e2e` | scope | `test/e2e`; router from `internal/app.NewAPI` (the same wiring `cmd/api` now calls), `paysim` server + dispatcher over HTTP sending signed webhooks back, worker loops from `internal/app.RunWorker`; Testcontainers via `internal/testutil` (tag `integration \|\| e2e`) | every test below | 🟡 |
-| Step 1: helpers user + login + reservation | step | `register`/`login` through `/v1/auth`, admin creates the event through `POST /v1/admin/events`, `reserve` through `/v1/reservations` | harness | 🟡 |
-| Double submit, same key, parallel → 1 order | AC1 | idempotency middleware + checkout | `TestCheckout_DoubleSubmit_SameKey_CreatesOneOrder` (10 parallel; 201 same order or 409 `IDEMPOTENCY_IN_PROGRESS`; 1 order; 1 intent at the gateway) | 🟡 |
-| Same-key retry, no duplicate intent | AC1 (master prompt) | replay | `TestCheckout_RetrySameKey_ReplaysResponseWithoutNewIntent` (`Idempotent-Replayed: true`, identical body, 1 intent) | 🟡 |
-| Different keys, same reservation → 1 order, rest 409 | AC1 | checkout row lock | `TestCheckout_DifferentKeysSameReservation_OneOrderRestConflict` (8 parallel: exactly one 201, rest `ORDER_ALREADY_EXISTS`) | 🟡 |
-| Duplicate webhook (chaos duplicate 100%) → PAID once, sold +qty once | AC1 | `processed_webhooks` | `TestWebhook_Duplicate_MarksPaidOnce` (≥2 deliveries: one `processed`/`PAID`, rest `duplicate`; sold = 3; 1 row) | 🟡 |
-| Webhook FAILED → stock back | AC1 | `release_once` | `TestWebhook_Failed_ReturnsStock` (Redis back to quota, units reservable again) | 🟡 |
-| Expired reservation then checkout → 410 | AC1 | checkout deadline check + reservation sweeper | `TestCheckout_ExpiredReservation_Returns410` (410 before and after the worker sweep; no order, no intent; stock back) | 🟡 |
-| PAID after the order expired → special status, no oversell | AC1 | order expiry sweeper + `PAID_AFTER_EXPIRY` | `TestWebhook_PaidAfterOrderExpired_NoOversell` (worker expires the order, another buyer takes the whole quota, the late PAID → `PAID_AFTER_EXPIRY`, sold stays at quota) | 🟡 |
-| Forged signature → 401 | AC1 | `webhooksig` | `TestWebhook_ForgedSignature_Returns401` (wrong secret, missing signature, stale timestamp with the right secret, signature of another body; nothing recorded; the genuine webhook still works) | 🟡 |
-| No oversell / consistency under contention | master prompt | — | `TestFlashSale_ConcurrentBuyersHostileGateway_NoOversell` (20 buyers, quota 12, gateway fail 30 %, duplicates 50 %, delay ≤ 200 ms: sold = paid qty ≤ quota, every order settled, reconciliation `IN_SYNC`) | 🟡 |
-| Stock invariant `sold + Redis stock + held = quota` checked at the end of every test | AC2 | `newEnv` cleanup: deliver every pending webhook (`Dispatcher.Shutdown`), stop the worker, then check `sold + Redis + HELD + PENDING_PAYMENT = quota` for every category the test created | all 9 tests. **Mutation test:** FAILED webhook without stock release → the flash-sale test fails on the invariant alone | 🟡 |
-| Suite finishes in < 2 minutes | AC3 | `make test-e2e` without `-race` (C12); worker sweeps every 100 ms; deadlines moved in the database instead of waiting | 36.9 s test time (46 s with compilation); `-count=3`: 27/27 pass, 82 s | 🟡 |
-| Step 4: `make test-e2e` | step | `Makefile` | ran | 🟡 |
-| No fixed sleeps when waiting for webhooks | pitfall | `eventually` (poll every 20 ms, 15 s deadline) | harness | 🟡 |
-| DoD: W1-05 edge-case table links to test names | DoD | `reservation-flow.md` §4 rows #2, #3, #4, #8, #11, #13, #14, #15 | doc diff | 🟡 |
+| Real API over HTTP (`httptest.NewServer`) + containers + payment simulator, build tag `e2e` | scope | `test/e2e`; router from `internal/app.NewAPI` (the same wiring `cmd/api` now calls), `paysim` server + dispatcher over HTTP sending signed webhooks back, worker loops from `internal/app.RunWorker`; Testcontainers via `internal/testutil` (tag `integration \|\| e2e`) | every test below | ✅ |
+| Step 1: helpers user + login + reservation | step | `register`/`login` through `/v1/auth`, admin creates the event through `POST /v1/admin/events`, `reserve` through `/v1/reservations` | harness | ✅ |
+| Double submit, same key, parallel → 1 order | AC1 | idempotency middleware + checkout | `TestCheckout_DoubleSubmit_SameKey_CreatesOneOrder` (10 parallel; 201 same order or 409 `IDEMPOTENCY_IN_PROGRESS`; 1 order; 1 intent at the gateway) | ✅ |
+| Same-key retry, no duplicate intent | AC1 (master prompt) | replay | `TestCheckout_RetrySameKey_ReplaysResponseWithoutNewIntent` (`Idempotent-Replayed: true`, identical body, 1 intent) | ✅ |
+| Different keys, same reservation → 1 order, rest 409 | AC1 | checkout row lock | `TestCheckout_DifferentKeysSameReservation_OneOrderRestConflict` (8 parallel: exactly one 201, rest `ORDER_ALREADY_EXISTS`) | ✅ |
+| Duplicate webhook (chaos duplicate 100%) → PAID once, sold +qty once | AC1 | `processed_webhooks` | `TestWebhook_Duplicate_MarksPaidOnce` (≥2 deliveries: one `processed`/`PAID`, rest `duplicate`; sold = 3; 1 row) | ✅ |
+| Webhook FAILED → stock back | AC1 | `release_once` | `TestWebhook_Failed_ReturnsStock` (Redis back to quota, units reservable again) | ✅ |
+| Expired reservation then checkout → 410 | AC1 | checkout deadline check + reservation sweeper | `TestCheckout_ExpiredReservation_Returns410` (410 before and after the worker sweep; no order, no intent; stock back) | ✅ |
+| PAID after the order expired → special status, no oversell | AC1 | order expiry sweeper + `PAID_AFTER_EXPIRY` | `TestWebhook_PaidAfterOrderExpired_NoOversell` (worker expires the order, another buyer takes the whole quota, the late PAID → `PAID_AFTER_EXPIRY`, sold stays at quota) | ✅ |
+| Forged signature → 401 | AC1 | `webhooksig` | `TestWebhook_ForgedSignature_Returns401` (wrong secret, missing signature, stale timestamp with the right secret, signature of another body; nothing recorded; the genuine webhook still works) | ✅ |
+| No oversell / consistency under contention | master prompt | — | `TestFlashSale_ConcurrentBuyersHostileGateway_NoOversell` (20 buyers, quota 12, gateway fail 30 %, duplicates 50 %, delay ≤ 200 ms: sold = paid qty ≤ quota, every order settled, reconciliation `IN_SYNC`) | ✅ |
+| Stock invariant `sold + Redis stock + held = quota` checked at the end of every test | AC2 | `newEnv` cleanup: deliver every pending webhook (`Dispatcher.Shutdown`), stop the worker, then check `sold + Redis + HELD + PENDING_PAYMENT = quota` for every category the test created | all 9 tests. **Mutation test:** FAILED webhook without stock release → the flash-sale test fails on the invariant alone | ✅ |
+| Suite finishes in < 2 minutes | AC3 | `make test-e2e` without `-race` (C12); worker sweeps every 100 ms; deadlines moved in the database instead of waiting | 36.9 s test time (46 s with compilation); `-count=3`: 27/27 pass, 82 s | ✅ |
+| Step 4: `make test-e2e` | step | `Makefile` | ran | ✅ |
+| No fixed sleeps when waiting for webhooks | pitfall | `eventually` (poll every 20 ms, 15 s deadline) | harness | ✅ |
+| DoD: W1-05 edge-case table links to test names | DoD | `reservation-flow.md` §4 rows #2, #3, #4, #8, #11, #13, #14, #15 | doc diff | ✅ |
 
 ---
 
