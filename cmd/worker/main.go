@@ -1,4 +1,5 @@
-// Package main provides the background worker entrypoint for expired reservation sweeping.
+// Package main provides the background worker entrypoint: expired reservation sweeping, expired
+// PENDING_PAYMENT order sweeping, and idempotency key cleanup.
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/rizzsv/warticket-flashsale/internal/catalog"
+	"github.com/rizzsv/warticket-flashsale/internal/order"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/idempotency"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
@@ -81,11 +83,26 @@ func run() error {
 		return err
 	}
 
+	orderSweeper := order.NewExpirySweeper(
+		order.NewPostgresRepository(pgPool),
+		pgPool,
+		stockStore,
+		cfg.SweeperInterval,
+		cfg.SweeperBatchSize,
+		log,
+	)
+
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		idempotency.RunCleanup(ctx, idemStore, cfg.IdempotencyCleanupInterval, log)
+	}()
+	go func() {
+		defer wg.Done()
+		if err := orderSweeper.Run(ctx); err != nil {
+			log.Error("order expiry sweeper exited with error", slog.String("error", err.Error()))
+		}
 	}()
 
 	runErr := sweeper.Run(ctx)

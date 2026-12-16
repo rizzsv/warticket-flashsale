@@ -7,14 +7,16 @@ package orderdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createOrder = `-- name: CreateOrder :one
-INSERT INTO orders (id, user_id, reservation_id, total_idr, status)
-VALUES ($1, $2, $3, $4, 'PENDING_PAYMENT')
-RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at
+INSERT INTO orders (id, user_id, reservation_id, total_idr, status, pay_before, checkout_key)
+VALUES ($1, $2, $3, $4, 'PENDING_PAYMENT', $5, $6)
+RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key
 `
 
 type CreateOrderParams struct {
@@ -22,6 +24,8 @@ type CreateOrderParams struct {
 	UserID        uuid.UUID
 	ReservationID uuid.UUID
 	TotalIdr      int64
+	PayBefore     time.Time
+	CheckoutKey   pgtype.Text
 }
 
 func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order, error) {
@@ -30,6 +34,8 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		arg.UserID,
 		arg.ReservationID,
 		arg.TotalIdr,
+		arg.PayBefore,
+		arg.CheckoutKey,
 	)
 	var i Order
 	err := row.Scan(
@@ -42,6 +48,8 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PayBefore,
+		&i.CheckoutKey,
 	)
 	return i, err
 }
@@ -79,8 +87,27 @@ func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams
 	return i, err
 }
 
+const getCategoryPricing = `-- name: GetCategoryPricing :one
+SELECT id, price_idr, quota
+FROM ticket_categories
+WHERE id = $1
+`
+
+type GetCategoryPricingRow struct {
+	ID       uuid.UUID
+	PriceIdr int64
+	Quota    int32
+}
+
+func (q *Queries) GetCategoryPricing(ctx context.Context, id uuid.UUID) (GetCategoryPricingRow, error) {
+	row := q.db.QueryRow(ctx, getCategoryPricing, id)
+	var i GetCategoryPricingRow
+	err := row.Scan(&i.ID, &i.PriceIdr, &i.Quota)
+	return i, err
+}
+
 const getOrderByID = `-- name: GetOrderByID :one
-SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at
+SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key
 FROM orders
 WHERE id = $1
 `
@@ -98,6 +125,192 @@ func (q *Queries) GetOrderByID(ctx context.Context, id uuid.UUID) (Order, error)
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PayBefore,
+		&i.CheckoutKey,
+	)
+	return i, err
+}
+
+const getOrderByReservationID = `-- name: GetOrderByReservationID :one
+SELECT id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key
+FROM orders
+WHERE reservation_id = $1
+`
+
+func (q *Queries) GetOrderByReservationID(ctx context.Context, reservationID uuid.UUID) (Order, error) {
+	row := q.db.QueryRow(ctx, getOrderByReservationID, reservationID)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ReservationID,
+		&i.TotalIdr,
+		&i.Status,
+		&i.PaymentRef,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PayBefore,
+		&i.CheckoutKey,
+	)
+	return i, err
+}
+
+const listExpiredPendingOrdersForUpdate = `-- name: ListExpiredPendingOrdersForUpdate :many
+SELECT o.id, o.reservation_id, r.category_id, r.qty, tc.quota
+FROM orders o
+JOIN reservations r ON r.id = o.reservation_id
+JOIN ticket_categories tc ON tc.id = r.category_id
+WHERE o.status = 'PENDING_PAYMENT'
+  AND o.pay_before < $1
+ORDER BY o.pay_before ASC
+LIMIT $2
+FOR UPDATE OF o SKIP LOCKED
+`
+
+type ListExpiredPendingOrdersForUpdateParams struct {
+	Now        time.Time
+	BatchLimit int32
+}
+
+type ListExpiredPendingOrdersForUpdateRow struct {
+	ID            uuid.UUID
+	ReservationID uuid.UUID
+	CategoryID    uuid.UUID
+	Qty           int32
+	Quota         int32
+}
+
+func (q *Queries) ListExpiredPendingOrdersForUpdate(ctx context.Context, arg ListExpiredPendingOrdersForUpdateParams) ([]ListExpiredPendingOrdersForUpdateRow, error) {
+	rows, err := q.db.Query(ctx, listExpiredPendingOrdersForUpdate, arg.Now, arg.BatchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExpiredPendingOrdersForUpdateRow{}
+	for rows.Next() {
+		var i ListExpiredPendingOrdersForUpdateRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReservationID,
+			&i.CategoryID,
+			&i.Qty,
+			&i.Quota,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockReservationForCheckout = `-- name: LockReservationForCheckout :one
+SELECT id, user_id, event_id, category_id, qty, status, expires_at
+FROM reservations
+WHERE id = $1
+  AND user_id = $2
+FOR UPDATE
+`
+
+type LockReservationForCheckoutParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+type LockReservationForCheckoutRow struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	EventID    uuid.UUID
+	CategoryID uuid.UUID
+	Qty        int32
+	Status     string
+	ExpiresAt  time.Time
+}
+
+// Filtering by user_id inside the locking query means another user's reservation is
+// indistinguishable from a missing one (no existence leak, no lock taken on it).
+func (q *Queries) LockReservationForCheckout(ctx context.Context, arg LockReservationForCheckoutParams) (LockReservationForCheckoutRow, error) {
+	row := q.db.QueryRow(ctx, lockReservationForCheckout, arg.ID, arg.UserID)
+	var i LockReservationForCheckoutRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.EventID,
+		&i.CategoryID,
+		&i.Qty,
+		&i.Status,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const markOrderExpired = `-- name: MarkOrderExpired :execrows
+UPDATE orders
+SET status = 'EXPIRED',
+    version = version + 1,
+    updated_at = now()
+WHERE id = $1
+  AND status = 'PENDING_PAYMENT'
+`
+
+func (q *Queries) MarkOrderExpired(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markOrderExpired, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markReservationConverted = `-- name: MarkReservationConverted :execrows
+UPDATE reservations
+SET status = 'CONVERTED',
+    updated_at = now()
+WHERE id = $1
+  AND status = 'HELD'
+`
+
+func (q *Queries) MarkReservationConverted(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markReservationConverted, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setOrderPaymentRef = `-- name: SetOrderPaymentRef :one
+UPDATE orders
+SET payment_ref = $1,
+    updated_at  = now()
+WHERE id = $2
+  AND status = 'PENDING_PAYMENT'
+  AND (payment_ref IS NULL OR payment_ref = $1)
+RETURNING id, user_id, reservation_id, total_idr, status, payment_ref, version, created_at, updated_at, pay_before, checkout_key
+`
+
+type SetOrderPaymentRefParams struct {
+	PaymentRef pgtype.Text
+	ID         uuid.UUID
+}
+
+// Stores the gateway reference once; a retry with the same reference is a no-op update.
+func (q *Queries) SetOrderPaymentRef(ctx context.Context, arg SetOrderPaymentRefParams) (Order, error) {
+	row := q.db.QueryRow(ctx, setOrderPaymentRef, arg.PaymentRef, arg.ID)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ReservationID,
+		&i.TotalIdr,
+		&i.Status,
+		&i.PaymentRef,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PayBefore,
+		&i.CheckoutKey,
 	)
 	return i, err
 }

@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -33,6 +34,10 @@ type Config struct {
 	IdempotencyTTL             time.Duration `env:"IDEMPOTENCY_TTL" envDefault:"24h"`
 	IdempotencyLockTimeout     time.Duration `env:"IDEMPOTENCY_LOCK_TIMEOUT" envDefault:"60s"`
 	IdempotencyCleanupInterval time.Duration `env:"IDEMPOTENCY_CLEANUP_INTERVAL" envDefault:"1h"`
+	OrderPaymentTTL            time.Duration `env:"ORDER_PAYMENT_TTL" envDefault:"15m"`
+	PaymentBaseURL             string        `env:"PAYMENT_BASE_URL" envDefault:"http://localhost:8090"`
+	PaymentCallbackURL         string        `env:"PAYMENT_CALLBACK_URL" envDefault:"http://localhost:8082/v1/webhooks/payment"`
+	PaymentTimeout             time.Duration `env:"PAYMENT_TIMEOUT" envDefault:"5s"`
 	ShutdownTimeout            time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
 	LogLevel                   string        `env:"LOG_LEVEL" envDefault:"info"`
 	LogFormat                  string        `env:"LOG_FORMAT" envDefault:""`
@@ -99,6 +104,18 @@ func (c Config) validate() error {
 	if c.IdempotencyCleanupInterval <= 0 {
 		errs = append(errs, fmt.Errorf("IDEMPOTENCY_CLEANUP_INTERVAL must be positive, got %s", c.IdempotencyCleanupInterval))
 	}
+	if c.OrderPaymentTTL <= 0 {
+		errs = append(errs, fmt.Errorf("ORDER_PAYMENT_TTL must be positive, got %s", c.OrderPaymentTTL))
+	}
+	if c.PaymentTimeout <= 0 {
+		errs = append(errs, fmt.Errorf("PAYMENT_TIMEOUT must be positive, got %s", c.PaymentTimeout))
+	}
+	if !isAbsoluteHTTPURL(c.PaymentBaseURL) {
+		errs = append(errs, fmt.Errorf("PAYMENT_BASE_URL must be an absolute http(s) URL, got %q", c.PaymentBaseURL))
+	}
+	if !isAbsoluteHTTPURL(c.PaymentCallbackURL) {
+		errs = append(errs, fmt.Errorf("PAYMENT_CALLBACK_URL must be an absolute http(s) URL, got %q", c.PaymentCallbackURL))
+	}
 	if c.JWTTTL <= 0 {
 		errs = append(errs, fmt.Errorf("JWT_TTL must be positive, got %s", c.JWTTTL))
 	}
@@ -131,6 +148,11 @@ func (c Config) validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func isAbsoluteHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // IsDev reports whether the application is running in the dev environment.

@@ -6,8 +6,8 @@ Catatan eksekusi milestone W3 (`RIZ-21` … `RIZ-26`). Diperbarui setiap issue s
 
 | Issue | Judul | Status |
 |---|---|---|
-| RIZ-21 | W3-01 Middleware Idempotency-Key | ✅ Done |
-| RIZ-22 | W3-02 Transactional Checkout API | ⬜ Belum mulai |
+| RIZ-21 | W3-01 Middleware Idempotency-Key | ✅ Done (Linear Done, diverifikasi ulang 2026-12-16) |
+| RIZ-22 | W3-02 Transactional Checkout API | 🟡 PR #17 ditahan owner → audit selesai, menunggu approval merge |
 | RIZ-23 | W3-03 Payment Gateway Simulator | ⬜ Belum mulai |
 | RIZ-24 | W3-04 Payment Webhook | ⬜ Belum mulai |
 | RIZ-25 | W3-05 Stock Reconciliation | ⬜ Belum mulai |
@@ -111,3 +111,113 @@ Setelah `up` ulang: seluruh kolom, kedua check constraint, dan index kembali ada
 
 Lanjut `RIZ-22` (W3-02 Transactional Checkout API) — memasang middleware ini ke `POST /v1/checkout`,
 migrasi `000004`, dan perluasan sweeper untuk order `PENDING_PAYMENT` kedaluwarsa.
+
+---
+
+## Verifikasi ulang RIZ-21 (sesi takeover 2026-12-16)
+
+- Linear dibaca langsung (bukan dari ringkasan sebelumnya): status RIZ-21 masih **In Progress** walau PR #16 sudah merge.
+- `main` = `origin/main` = `500aca3`, working tree bersih, tidak ada branch/PR RIZ-22.
+- Baseline `main`: `go vet`, `golangci-lint` (exit 0), `go test -race ./...` (exit 0), `go test -race -tags=integration ./...`
+  (13 paket `ok`, exit 0).
+- Tiap acceptance criterion RIZ-21 dipetakan ke test yang lulus di PostgreSQL asli → RIZ-21 dipindah ke **Done** di Linear
+  dengan komentar bukti dan link PR #16. Detail: `docs/engineering/W3-REQUIREMENTS-MATRIX.md`.
+
+---
+
+## RIZ-22 — W3-02 API checkout: reservasi jadi order dalam satu transaksi
+
+- **Linear:** In Progress (dipindah dari Backlog 2026-12-16)
+- **Branch:** `rizqsyafriano/riz-22-w3-02-api-checkout-reservasi-jadi-order` (dari `main` `500aca3`)
+- **Migrasi:** `000004_checkout_payment_deadline` (`orders.pay_before NOT NULL`, `orders.checkout_key`,
+  partial index `idx_orders_pending_pay_before`)
+
+### File
+
+| File | Keterangan |
+|---|---|
+| `internal/order/checkout.go` | `CheckoutService`: transaksi `FOR UPDATE` → order + item + `CONVERTED` → commit → payment intent |
+| `internal/order/handler.go` | `POST /v1/checkout` (auth → idempotency), pemetaan 404/409/410/502 |
+| `internal/order/sweeper.go` | `ExpirySweeper` order `PENDING_PAYMENT` lewat `pay_before` → `EXPIRED` + `release_once` |
+| `internal/order/repository.go`, `queries/orders.sql`, `db/**` | Query checkout & sweeper (sqlc v1.31.1) |
+| `internal/order/payment/client.go` | Interface `payment.Client` + `HTTPClient` (timeout, tanpa redirect, batas body) |
+| `internal/platform/config/config.go` | `ORDER_PAYMENT_TTL`, `PAYMENT_BASE_URL`, `PAYMENT_CALLBACK_URL`, `PAYMENT_TIMEOUT` |
+| `cmd/api/main.go`, `cmd/worker/main.go` | Wiring route checkout + middleware idempotency; goroutine order sweeper |
+| `internal/testutil/containers.go` | `NewMigrator` diekspor untuk test migrasi up/down |
+| Test | `checkout_test.go` (15), `handler_test.go` (6), `sweeper_test.go` (5), `payment/client_test.go` (6), `checkout_integration_test.go` (10), `internal/integration/migrations_integration_test.go` (1), `config_test.go` (+4 kasus) |
+| Docs | `reservation-flow.md` (state machine, sequence Alur 3–4, edge case #2, #11–#13), `database-schema.md`, `idempotency.md`, `api-examples.http`, `README.md`, `.env.example`, matrix |
+
+### Hasil verifikasi (WSL2 Ubuntu, Go 1.26.8, Docker Desktop 28.5.2)
+
+| Gate | Perintah | Hasil |
+|---|---|---|
+| gofmt / goimports | `gofmt -l .`, `goimports -l -local … .` | exit 0, tanpa output |
+| vet | `go vet ./...` + `go vet -tags=integration ./...` | exit 0 |
+| lint | `golangci-lint run ./...` dan `--build-tags=integration` (v1.64.8) | exit 0, 0 temuan (setelah memperbaiki 11 temuan errcheck/gosec di kode baru) |
+| build | `make build` | exit 0 |
+| unit + race | `make test` | exit 0; `order` 65.2%, `order/payment` 88.2%, `config` 83.8% |
+| integration + race | `go test -race -tags=integration -count=1 -cover ./...` | Run #1: **FAIL** di `reservation` & `reservation/stock` saat `TestMain` menyalakan container (`lookup localhost: i/o timeout`) — bukan assertion; kedua paket lulus saat dijalankan sendiri. Run #2 (tanpa perubahan): **15 paket ok, exit 0**; `order` 83.7% |
+| race berulang | `-count=5 -run 'Parallel\|Race\|Concurrent\|Expiry\|SameKey\|GatewayDown' ./internal/order/` | exit 0, tanpa `DATA RACE` |
+| mutation test | panggil gateway di dalam transaksi (sementara) | unit **dan** integration gagal sesuai harapan; kode dikembalikan |
+| sqlc sync | `sqlc generate` | kode generated sinkron dengan query |
+| migrasi | `TestIntegrationMigrationsRollBackAndReapply` | 4→3 order tetap ada, 3→4 backfill `pay_before`, 4→0→4 bersih |
+| skip | `grep -c SKIP` di log | 0 test di-skip |
+
+### Keputusan & konflik
+
+Lihat bagian *Conflicts and decisions* di matrix (C1–C5). Ringkas: Linear menang atas dokumen lama (410, `sold` tidak
+disentuh saat checkout); client payment dibuat di RIZ-22 karena urutan dependensi; kegagalan gateway setelah commit →
+`502` + resume dengan key yang sama.
+
+### Keterbatasan
+
+- Belum ada payment gateway sungguhan di dev: `PAYMENT_BASE_URL` menunjuk simulator yang dibuat di RIZ-23. Sampai itu,
+  checkout di `make run` akan membalas `502` (order tetap tersimpan dan kedaluwarsa normal).
+- `PAYMENT_CALLBACK_URL` menunjuk `POST /v1/webhooks/payment` yang baru dibuat di RIZ-24.
+- VM WSL hanya 3 GiB RAM; menjalankan seluruh paket integration paralel bisa membuat start container time out
+  (terjadi 1 dari 2 run). Bukan regresi kode; opsi mitigasi: `go test -p 4 …`.
+
+### Next dependency
+
+RIZ-23 (W3-03 Payment gateway simulator) — diblokir RIZ-22; mulai setelah PR RIZ-22 di-merge dengan approval owner.
+
+### Audit owner: Idempotency-Key vs. kegagalan payment gateway (PR #17 ditahan, 2026-12-16)
+
+**Hipotesis yang diaudit:** respons `502` setelah commit disimpan sebagai `COMPLETED`. Akibatnya retry dengan key `K1`
+hanya mendapat replay `502` dan tidak pernah sampai ke handler checkout.
+
+**Hasil: hipotesis tidak terbukti.** Tidak ada perubahan kode produksi.
+
+- `internal/platform/idempotency/middleware.go` `execute`: `status >= 500 || overflow` → `release`; selain itu → `complete`.
+  Panic atau abort → `release` lewat `defer`. `5xx` tidak pernah disimpan.
+- `ReleaseKey` (`queries/idempotency.sql`): `DELETE … WHERE lock_token = $token AND status = 'IN_PROGRESS'`. Hanya pemilik
+  lock yang bisa melepas key, dan key yang sudah `COMPLETED` tidak bisa dihapus.
+- `CompleteKey`: `UPDATE … WHERE lock_token = $token AND status = 'IN_PROGRESS'`. Request zombie dengan token lama tidak
+  bisa menimpa hasil.
+- `ReclaimKey`: mengambil alih key `IN_PROGRESS` yang basi (lebih lama dari `IDEMPOTENCY_LOCK_TIMEOUT`, payload sama), atau key
+  yang lewat TTL. Ini memulihkan crash setelah commit.
+- `internal/order/checkout.go` `resumableOrder`: dengan key sama + user sama + order `PENDING_PAYMENT` + `pay_before > now`,
+  order yang sudah ada dilanjutkan dan tidak ada insert baru. `orders.reservation_id UNIQUE` tetap jadi pertahanan terakhir.
+
+**Bukti reproduksi** (`internal/order/checkout_retry_integration_test.go`, PostgreSQL + Redis asli, stack HTTP lengkap):
+
+| Skenario | Test | Hasil |
+|---|---|---|
+| K1 → commit → gateway 503 → API 502 → retry K1 | `TestIntegrationAudit502IsNotStoredAndSameKeyRetryResumesSameOrder` | Tidak ada baris idempotency setelah 502. Retry dieksekusi (bukan replay) → 201 dengan `order_id` yang sama, 1 order, 1 item. Panggilan ketiga me-replay 201 byte-identik tanpa panggilan gateway. |
+| 10 retry K1 paralel setelah 502 | `TestIntegrationAuditConcurrentSameKeyRetriesAfter502` | 1 eksekusi, 9× `409 IDEMPOTENCY_IN_PROGRESS`, 1 panggilan gateway, 1 order |
+| Proses crash setelah commit (tanpa `payment_ref` / setelah `payment_ref` tersimpan) | `TestIntegrationAuditCrashAfterCommitRecoversWithSameKey` (2 subtest) | Sebelum lock timeout: 409. Sesudahnya retry K1 mengambil alih dan membalas 201 dengan order yang sama. Zombie tidak bisa menimpa `COMPLETED`. |
+| Gateway timeout, hasil tak diketahui (intent dibuat, client menyerah) | `TestIntegrationAuditGatewayTimeoutWithUnknownOutcomeConverges` | 502 tidak disimpan. Retry mendapat `payment_ref` yang sama. 1 intent. Kedua panggilan membawa `Idempotency-Key = order_id`. |
+
+**Test sebelum/sesudah:** keempat test baru langsung **PASS** pada kode PR #17 yang tidak diubah (commit `44973a8`).
+Untuk membuktikan test-nya bisa gagal, middleware dimutasi sementara (`5xx` disimpan sebagai `COMPLETED`). Hasilnya 4 test
+gagal, yaitu 3 test audit + `TestIntegrationCheckoutGatewayDownThenSameKeyResumes` (pesan: `502 must not be stored: found
+idempotency row status=COMPLETED`, `resume status = 502`). Mutasi dikembalikan dan `git diff` middleware kosong.
+
+**Catatan terbuka C6:** konvergensi pada timeout bergantung pada gateway yang men-dedup berdasarkan `Idempotency-Key`.
+Kriteria Linear RIZ-23 tidak mensyaratkannya, jadi ini dicatat sebagai keputusan owner, bukan perubahan scope.
+
+**Gate setelah audit:** gofmt/goimports bersih · `go vet` (default + integration) exit 0 · `make lint` exit 0 · lint
+`--build-tags=integration` exit 0 · `make test` exit 0 (14 paket ok) · `go test -race -tags=integration -count=1 -p 4 ./...`
+exit 0 (15/15 paket ok) · `-race -count=5` pada test audit + konkurensi checkout exit 0, tanpa `DATA RACE` · suite RIZ-21
+(`internal/platform/idempotency`, integration + race) ok, 34 test/subtest PASS · 0 FAIL/SKIP di paket `order` dan
+`idempotency`.
