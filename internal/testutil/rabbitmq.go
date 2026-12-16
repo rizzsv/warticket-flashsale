@@ -15,10 +15,15 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 	tcrabbitmq "github.com/testcontainers/testcontainers-go/modules/rabbitmq"
+	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // RabbitMQImage is pinned to match deploy/docker-compose.dev.yml.
 const RabbitMQImage = "rabbitmq:3.13.7-management-alpine"
+
+// rabbitMQStartup bounds broker boot. The module default (60 s) is too short when the whole integration suite
+// starts containers in parallel; an idle machine boots the broker in about 10 s.
+const rabbitMQStartup = 4 * time.Minute
 
 // RabbitMQEnv owns a Testcontainers RabbitMQ broker. Its AMQP port is bound to a fixed host port, so URL stays
 // valid across Restart and clients can reconnect to the same address.
@@ -34,6 +39,8 @@ func StartRabbitMQ(ctx context.Context) (*RabbitMQEnv, error) {
 		return nil, err
 	}
 	ctr, err := tcrabbitmq.Run(ctx, RabbitMQImage,
+		testcontainers.WithWaitStrategyAndDeadline(rabbitMQStartup,
+			wait.ForLog(".*Server startup complete.*").AsRegexp().WithStartupTimeout(rabbitMQStartup)),
 		testcontainers.WithHostConfigModifier(func(hc *container.HostConfig) {
 			hc.PortBindings = network.PortMap{
 				network.MustParsePort(tcrabbitmq.DefaultAMQPPort): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(port)}},

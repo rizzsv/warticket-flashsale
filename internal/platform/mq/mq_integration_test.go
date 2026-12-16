@@ -25,7 +25,7 @@ import (
 var broker *testutil.RabbitMQEnv
 
 func TestMain(m *testing.M) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	b, err := testutil.StartRabbitMQ(ctx)
 	cancel()
 	if err != nil {
@@ -42,7 +42,11 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-const waitFor = 30 * time.Second
+const (
+	waitFor = 30 * time.Second
+	// waitForRestart covers a broker reboot, which is slower while other suites run in parallel.
+	waitForRestart = 3 * time.Minute
+)
 
 // names is a private topology per test, so tests never see each other's messages.
 type names struct {
@@ -97,7 +101,12 @@ func startClient(t *testing.T, n names) *mq.Client {
 
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(waitFor)
+	eventuallyWithin(t, waitFor, what, cond)
+}
+
+func eventuallyWithin(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -290,7 +299,7 @@ func TestIntegrationReconnectAfterBrokerRestart(t *testing.T) {
 	}
 	eventually(t, "message before restart", has(before.ID))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*waitForRestart)
 	defer cancel()
 	if err := broker.Stop(ctx); err != nil {
 		t.Fatal(err)
@@ -299,7 +308,7 @@ func TestIntegrationReconnectAfterBrokerRestart(t *testing.T) {
 	if err := broker.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "client reconnected", c.Connected)
+	eventuallyWithin(t, waitForRestart, "client reconnected", c.Connected)
 
 	after := envelope(t, "after")
 	if err := c.Publish(ctx, n.key, after); err != nil {

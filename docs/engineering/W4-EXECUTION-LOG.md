@@ -60,3 +60,8 @@ Catatan eksekusi milestone W4 (`RIZ-27` … `RIZ-33`). Diperbarui setiap issue s
   tertutup sebelum `Run` memproses notifikasi `NotifyClose` (`504 channel/connection is not open`). Perbaikan:
   `wait` dan `Connected` memeriksa `IsClosed()`, dan koneksi basi dilepas lewat `drop(expected)` yang hanya
   menutup koneksi yang sama (tidak pernah koneksi baru).
+- `make test-integration` penuh (semua paket paralel) gagal di dua paket RabbitMQ, padahal tiap paket lulus sendiri:
+  broker belum siap dalam batas default modul (60 s) dan batas `TestMain` (2 menit) karena ~20 paket menyalakan
+  container bersamaan. Ini masalah batas waktu boot, bukan perilaku klien. Perbaikan: `StartRabbitMQ` memakai
+  batas siap 4 menit, `TestMain` 5 menit, dan langkah "client reconnected" pada uji restart 3 menit. Batas
+  "message consumed" tetap 30 s.

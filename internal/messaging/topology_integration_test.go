@@ -23,7 +23,7 @@ import (
 var broker *testutil.RabbitMQEnv
 
 func TestMain(m *testing.M) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	b, err := testutil.StartRabbitMQ(ctx)
 	cancel()
 	if err != nil {
@@ -62,6 +62,31 @@ func depth(t *testing.T, queue string) int {
 	return q.Messages
 }
 
+// purge empties the application queues so the test does not depend on earlier runs against the same broker.
+func purge(t *testing.T) {
+	t.Helper()
+	conn, err := amqp.Dial(broker.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	ch, err := conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range messaging.ConsumerQueues() {
+		for _, name := range []string{q, messaging.DeadLetterQueue(q)} {
+			if _, err := ch.QueuePurge(name, false); err != nil {
+				t.Fatalf("purge %s: %v", name, err)
+			}
+		}
+	}
+}
+
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -92,6 +117,7 @@ func TestIntegrationApplicationTopology(t *testing.T) {
 		<-done
 	})
 	eventually(t, "connected", c.Connected)
+	purge(t)
 	for _, q := range messaging.ConsumerQueues() {
 		if depth(t, q) != 0 || depth(t, messaging.DeadLetterQueue(q)) != 0 {
 			t.Fatalf("queue %s not empty at start", q)
