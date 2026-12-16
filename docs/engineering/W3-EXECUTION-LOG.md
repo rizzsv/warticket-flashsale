@@ -10,8 +10,8 @@ Catatan eksekusi milestone W3 (`RIZ-21` … `RIZ-26`). Diperbarui setiap issue s
 | RIZ-22 | W3-02 Transactional Checkout API | ✅ Done (PR #17, merge `bd21bac`, owner approval eksplisit) |
 | RIZ-23 | W3-03 Payment Gateway Simulator | ✅ Done (PR #18, merge `036016c`, squash-merge otomatis setelah semua gate lulus) |
 | RIZ-24 | W3-04 Payment Webhook | ✅ Done (PR #19, merge `942778e`, squash-merge otomatis setelah semua gate lulus) |
-| RIZ-25 | W3-05 Stock Reconciliation | 🟡 PR dibuka (lihat bagian RIZ-25) |
-| RIZ-26 | W3-06 E2E Test Suite | ⬜ Belum mulai |
+| RIZ-25 | W3-05 Stock Reconciliation | ✅ Done (PR #20, merge `d79592c`, squash-merge otomatis setelah semua gate lulus) |
+| RIZ-26 | W3-06 E2E Test Suite | 🟡 PR dibuka (lihat bagian RIZ-26) |
 
 ---
 
@@ -408,3 +408,54 @@ RIZ-25 (rekonsiliasi) memakai invariant `sold + Redis + HELD + PENDING_PAYMENT =
 ### Next dependency
 
 RIZ-26 (e2e) memakai invariant yang sama (`sold + Redis + HELD + PENDING_PAYMENT = quota`) di akhir setiap skenario.
+
+## RIZ-26 — W3-06 Test e2e checkout: double submit, webhook dobel & telat
+
+- **Linear:** In Progress (2026-12-16); RIZ-25 Done dan merged (`d79592c`) sebelum mulai
+- **Branch:** `rizqsyafriano/riz-26-w3-06-test-e2e-checkout-double-submit` (dari `main` `d79592c`)
+- **Migrasi:** tidak ada
+
+### File
+
+| File | Keterangan |
+|---|---|
+| `internal/app/app.go` | `NewAPI` dan `RunWorker`: perakitan yang sebelumnya ada di `cmd/api/main.go` dan `cmd/worker/main.go`, dipindah apa adanya agar suite e2e menjalankan wiring yang sama dengan produksi |
+| `cmd/api/main.go`, `cmd/worker/main.go` | Hanya config, logger, koneksi, signal, lalu memanggil `internal/app`. Urutan fail-fast `PAYMENT_WEBHOOK_SECRET` sebelum koneksi tetap (dicek dengan binary: exit 1, secret tidak dicetak) |
+| `internal/testutil/{containers,doc}.go` | Build tag `integration \|\| e2e` (dipakai ulang, tidak diduplikasi) |
+| `test/e2e/harness_e2e_test.go` | Sistem per test: reset container, paysim `httptest` + dispatcher, API `httptest` (URL diketahui sebelum start untuk `PAYMENT_CALLBACK_URL`), worker; perekam balasan webhook; helper HTTP; `eventually` (polling, bukan sleep); cleanup = kirim semua webhook tertunda, hentikan worker, cek invariant |
+| `test/e2e/checkout_e2e_test.go` | 9 skenario (lihat matrix RIZ-26) |
+| `Makefile` | `make test-e2e` |
+| Docs | `reservation-flow.md` §4 (tautan test e2e), README (struktur, perintah, bagian suite e2e), matrix (RIZ-25 ✅, RIZ-26, C12) |
+
+### Hasil verifikasi
+
+| Gate | Perintah | Hasil |
+|---|---|---|
+| gofmt / goimports | `gofmt -l cmd internal test`, `goimports -l -local … cmd internal test` | tanpa output |
+| vet | `go vet ./...` dengan tanpa tag, `integration`, `e2e` | exit 0 ketiganya |
+| lint | `make lint` + `--build-tags=integration` + `--build-tags=e2e` | exit 0. Temuan awal di tag `e2e` (errcheck `json.Unmarshal`, G101 secret test, G115) diperbaiki di kode: secret test acak per run, error ditangani, scan langsung ke `int32`; tanpa `nolint` |
+| build | `make build` | exit 0 |
+| sqlc | checksum sebelum/sesudah `sqlc generate` | sama |
+| unit + race | `make test` | exit 0; 18 paket ok, 0 FAIL (`internal/app` 0 % unit: wiring murni, dicakup e2e) |
+| integration + race | `go test -race -tags=integration -count=1 -p 4 ./...` | exit 0; 19 paket ok, 0 FAIL, 0 `DATA RACE` |
+| e2e | `make test-e2e` | ok, 33–37 s test (39–46 s total dengan kompilasi) < 2 menit |
+| flakiness | `go test -tags=e2e -count=3 ./test/e2e/` | 27/27 pass, 82 s |
+| mutation | webhook `FAILED` tanpa `ReleaseOnce` | `TestFlashSale_…` gagal hanya karena cek invariant (`sold 4 + redis 0 + held 0 + pending 0 != quota 12`); dikembalikan, tanpa sisa |
+
+### Keputusan
+
+- **C12:** suite e2e tanpa `-race` (bcrypt cost 12: 5,1 s per hash dengan race, 0,37 s tanpa; dengan race suite
+  350 s). Cost produksi tidak diubah, tidak ada jalan pintas auth khusus test.
+- Batas waktu (hold 10 menit, bayar 15 menit) dimajukan di database (`expires_at`, `pay_before`) alih-alih menunggu;
+  sweeper worker asli lalu memprosesnya. Role admin diberikan langsung di database seperti `cmd/seed` (tidak ada
+  endpoint pemberian role).
+- Setiap test memulai dari container kosong dan membuat event/kategori sendiri (jebakan "skenario saling ganggu").
+
+### Keterbatasan
+
+- Status order dibaca dari database karena belum ada endpoint `GET` order (bukan scope W3).
+- Tidak ada test queue (W4-07) atau load test (W5-04) sesuai scope Out.
+
+### Next dependency
+
+RIZ-27 (W4-01) di milestone W4, tidak dimulai di eksekusi ini.

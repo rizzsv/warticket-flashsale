@@ -8,19 +8,13 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 
-	"github.com/rizzsv/warticket-flashsale/internal/catalog"
-	"github.com/rizzsv/warticket-flashsale/internal/order"
+	"github.com/rizzsv/warticket-flashsale/internal/app"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
-	"github.com/rizzsv/warticket-flashsale/internal/platform/idempotency"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
-	"github.com/rizzsv/warticket-flashsale/internal/reconcile"
-	"github.com/rizzsv/warticket-flashsale/internal/reservation"
-	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
 )
 
 func main() {
@@ -63,62 +57,8 @@ func run() error {
 		}
 	}()
 
-	catalogRepo := catalog.NewPostgresRepository(pgPool)
-	resvRepo := reservation.NewPostgresRepository(pgPool)
-	stockStore := stock.NewRedisStore(redisClient)
-	resvLocker := reservation.NewRedisLocker(redisClient)
-
-	sweeper := reservation.NewSweeper(
-		resvRepo,
-		pgPool,
-		catalogRepo,
-		stockStore,
-		resvLocker,
-		cfg.SweeperInterval,
-		cfg.SweeperBatchSize,
-		log,
-	)
-
-	idemStore, err := idempotency.NewPostgresStore(pgPool, cfg.IdempotencyTTL, cfg.IdempotencyLockTimeout)
-	if err != nil {
+	if err := app.RunWorker(ctx, app.Deps{Config: cfg, Pool: pgPool, Redis: redisClient, Log: log}); err != nil {
 		return err
-	}
-
-	orderSweeper := order.NewExpirySweeper(
-		order.NewPostgresRepository(pgPool),
-		pgPool,
-		stockStore,
-		cfg.SweeperInterval,
-		cfg.SweeperBatchSize,
-		log,
-	)
-
-	// W3-05 step 5: at startup and every RECONCILE_INTERVAL (default 1m), report mode only.
-	reconciler := reconcile.NewService(reconcile.NewPostgresRepository(pgPool), pgPool, stockStore, resvLocker, log)
-
-	var wg sync.WaitGroup
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		reconciler.Run(ctx, cfg.ReconcileInterval, reconcile.ModeReport)
-	}()
-	go func() {
-		defer wg.Done()
-		idempotency.RunCleanup(ctx, idemStore, cfg.IdempotencyCleanupInterval, log)
-	}()
-	go func() {
-		defer wg.Done()
-		if err := orderSweeper.Run(ctx); err != nil {
-			log.Error("order expiry sweeper exited with error", slog.String("error", err.Error()))
-		}
-	}()
-
-	runErr := sweeper.Run(ctx)
-	stop()
-	wg.Wait()
-	if runErr != nil {
-		log.Error("worker exited with error", slog.String("error", runErr.Error()))
-		return runErr
 	}
 
 	log.Info("worker shutdown complete")
