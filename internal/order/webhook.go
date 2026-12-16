@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	orderdb "github.com/rizzsv/warticket-flashsale/internal/order/db"
+	"github.com/rizzsv/warticket-flashsale/internal/outbox"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 )
 
@@ -113,6 +114,8 @@ type PaymentRepository interface {
 	TransitionOrder(ctx context.Context, orderID uuid.UUID, from, to Status, paymentRef string, paidAt *time.Time) error
 	AttachPaymentRef(ctx context.Context, orderID uuid.UUID, paymentRef string) error
 	IncrementSoldWithinQuota(ctx context.Context, categoryID uuid.UUID, qty int32) (bool, error)
+	// LoadOrderSnapshot reads the order as event payloads describe it (W4-02).
+	LoadOrderSnapshot(ctx context.Context, orderID uuid.UUID) (Snapshot, error)
 	WithTx(tx pgx.Tx) PaymentRepository
 }
 
@@ -123,11 +126,13 @@ type PaymentWebhookService struct {
 	stock  StockReleaser
 	log    *slog.Logger
 	now    func() time.Time
+	// writeEvent writes order.paid / order.failed in the webhook transaction (W4-02); outbox.Add in production.
+	writeEvent outbox.Writer
 }
 
 // NewPaymentWebhookService returns a PaymentWebhookService.
 func NewPaymentWebhookService(repo PaymentRepository, txPool postgres.Beginner, stock StockReleaser, log *slog.Logger) *PaymentWebhookService {
-	return &PaymentWebhookService{repo: repo, txPool: txPool, stock: stock, log: log, now: time.Now}
+	return &PaymentWebhookService{repo: repo, txPool: txPool, stock: stock, log: log, now: time.Now, writeEvent: outbox.Add}
 }
 
 // decision is what the transaction decided; release is done after commit.
@@ -145,7 +150,7 @@ func (s *PaymentWebhookService) Process(ctx context.Context, ev PaymentEvent) (W
 	var d decision
 	err := postgres.WithTx(ctx, s.txPool, func(tx pgx.Tx) error {
 		var err error
-		d, err = s.applyInTx(ctx, s.repo.WithTx(tx), ev)
+		d, err = s.applyInTx(ctx, tx, s.repo.WithTx(tx), ev)
 		return err
 	})
 	if err != nil {
@@ -160,7 +165,7 @@ func (s *PaymentWebhookService) Process(ctx context.Context, ev PaymentEvent) (W
 	return d.result, nil
 }
 
-func (s *PaymentWebhookService) applyInTx(ctx context.Context, repo PaymentRepository, ev PaymentEvent) (decision, error) {
+func (s *PaymentWebhookService) applyInTx(ctx context.Context, tx pgx.Tx, repo PaymentRepository, ev PaymentEvent) (decision, error) {
 	inserted, err := repo.InsertProcessedWebhook(ctx, ev)
 	if err != nil {
 		return decision{}, fmt.Errorf("record webhook: %w", err)
@@ -179,7 +184,7 @@ func (s *PaymentWebhookService) applyInTx(ctx context.Context, repo PaymentRepos
 	case err != nil:
 		return decision{}, err
 	default:
-		d, err = s.transition(ctx, repo, ev, ord)
+		d, err = s.transition(ctx, tx, repo, ev, ord)
 		if err != nil {
 			return decision{}, err
 		}
@@ -200,7 +205,10 @@ func (s *PaymentWebhookService) lockOrder(ctx context.Context, repo PaymentRepos
 	return ord, err
 }
 
-func (s *PaymentWebhookService) transition(ctx context.Context, repo PaymentRepository, ev PaymentEvent, ord PaymentOrder) (decision, error) {
+// transition applies the state machine. Only PENDING_PAYMENT → PAID writes order.paid and only
+// PENDING_PAYMENT → FAILED writes order.failed (decision C5): PAID_AFTER_EXPIRY and REFUND_REQUIRED have no
+// stock behind them and must never produce tickets.
+func (s *PaymentWebhookService) transition(ctx context.Context, tx pgx.Tx, repo PaymentRepository, ev PaymentEvent, ord PaymentOrder) (decision, error) {
 	res := WebhookResult{OrderID: ord.ID}
 	if reason := mismatch(ev, ord); reason != "" {
 		s.log.Error("payment webhook does not match its order", slog.String("event_id", ev.EventID),
@@ -229,12 +237,18 @@ func (s *PaymentWebhookService) transition(ctx context.Context, repo PaymentRepo
 		if err := repo.TransitionOrder(ctx, ord.ID, StatusPendingPayment, StatusPaid, ev.PaymentRef, s.paidAt(ev)); err != nil {
 			return decision{}, err
 		}
+		if err := writeSnapshotEvent(ctx, tx, s.writeEvent, repo.LoadOrderSnapshot, ord.ID, newOrderPaidEvent); err != nil {
+			return decision{}, fmt.Errorf("write order.paid: %w", err)
+		}
 		res.Outcome = OutcomePaid
 		return decision{result: res}, nil
 
 	case ord.Status == StatusPendingPayment && ev.Status == PaymentEventFailed:
 		if err := repo.TransitionOrder(ctx, ord.ID, StatusPendingPayment, StatusFailed, ev.PaymentRef, nil); err != nil {
 			return decision{}, err
+		}
+		if err := writeSnapshotEvent(ctx, tx, s.writeEvent, repo.LoadOrderSnapshot, ord.ID, newOrderFailedEvent); err != nil {
+			return decision{}, fmt.Errorf("write order.failed: %w", err)
 		}
 		res.Outcome = OutcomeFailed
 		return decision{result: res, release: &ord}, nil
@@ -396,6 +410,11 @@ func (r *PaymentRepositoryPostgres) IncrementSoldWithinQuota(ctx context.Context
 		return false, fmt.Errorf("increment sold: %w", err)
 	}
 	return n == 1, nil
+}
+
+// LoadOrderSnapshot reads the order, its buyer's email and its items.
+func (r *PaymentRepositoryPostgres) LoadOrderSnapshot(ctx context.Context, orderID uuid.UUID) (Snapshot, error) {
+	return loadOrderSnapshot(ctx, r.q, orderID)
 }
 
 func mapPaymentLockErr(err error) error {

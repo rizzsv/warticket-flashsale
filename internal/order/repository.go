@@ -122,6 +122,8 @@ type Repository interface {
 	GetCategoryPricing(ctx context.Context, categoryID uuid.UUID) (CategoryPricing, error)
 	ListExpiredPendingForUpdate(ctx context.Context, now time.Time, limit int32) ([]ExpiredOrder, error)
 	MarkExpired(ctx context.Context, orderID uuid.UUID) (bool, error)
+	// LoadOrderSnapshot reads the order as event payloads describe it (W4-02).
+	LoadOrderSnapshot(ctx context.Context, orderID uuid.UUID) (Snapshot, error)
 	WithTx(tx pgx.Tx) Repository
 }
 
@@ -299,6 +301,11 @@ func (r *PostgresRepository) MarkExpired(ctx context.Context, orderID uuid.UUID)
 		return false, fmt.Errorf("mark order expired: %w", err)
 	}
 	return n == 1, nil
+}
+
+// LoadOrderSnapshot reads the order, its buyer's email and its items.
+func (r *PostgresRepository) LoadOrderSnapshot(ctx context.Context, orderID uuid.UUID) (Snapshot, error) {
+	return loadOrderSnapshot(ctx, r.q, orderID)
 }
 
 func mapOrder(row orderdb.Order) Order {

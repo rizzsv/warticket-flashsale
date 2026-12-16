@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rizzsv/warticket-flashsale/internal/order/payment"
+	"github.com/rizzsv/warticket-flashsale/internal/outbox"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation"
 )
@@ -77,6 +78,8 @@ type CheckoutService struct {
 	callbackURL string
 	nowFn       func() time.Time
 	log         *slog.Logger
+	// writeEvent writes order.created in the checkout transaction (W4-02); outbox.Add in production.
+	writeEvent outbox.Writer
 }
 
 // NewCheckoutService constructs a CheckoutService.
@@ -95,6 +98,7 @@ func NewCheckoutService(repo Repository, txPool postgres.Beginner, payments paym
 		callbackURL: cfg.CallbackURL,
 		nowFn:       time.Now,
 		log:         log,
+		writeEvent:  outbox.Add,
 	}
 }
 
@@ -110,7 +114,7 @@ func (s *CheckoutService) Checkout(ctx context.Context, userID, reservationID uu
 	var ord Order
 	err := postgres.WithTx(ctx, s.txPool, func(tx pgx.Tx) error {
 		var txErr error
-		ord, txErr = s.convertInTx(ctx, s.repo.WithTx(tx), userID, reservationID, checkoutKey, now)
+		ord, txErr = s.convertInTx(ctx, tx, s.repo.WithTx(tx), userID, reservationID, checkoutKey, now)
 		return txErr
 	})
 	if err != nil {
@@ -131,6 +135,7 @@ func (s *CheckoutService) Checkout(ctx context.Context, userID, reservationID uu
 // PostgreSQL on tx.
 func (s *CheckoutService) convertInTx(
 	ctx context.Context,
+	tx pgx.Tx,
 	repo Repository,
 	userID, reservationID uuid.UUID,
 	checkoutKey string,
@@ -200,6 +205,11 @@ func (s *CheckoutService) convertInTx(
 	if !converted {
 		// Impossible while we hold the row lock; refuse rather than create an orphan order.
 		return Order{}, fmt.Errorf("reservation %s left HELD while locked", resv.ID)
+	}
+	// Same transaction: the order and its order.created event commit or roll back together. A resumed
+	// order (resumableOrder) already has its event and writes none.
+	if err := s.writeEvent(ctx, tx, newOrderCreatedEvent(created, resv, pricing.PriceIDR)); err != nil {
+		return Order{}, fmt.Errorf("write order.created: %w", err)
 	}
 	return created, nil
 }

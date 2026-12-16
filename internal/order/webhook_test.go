@@ -109,6 +109,20 @@ func (m *memPayments) AttachPaymentRef(_ context.Context, id uuid.UUID, ref stri
 	return nil
 }
 
+func (m *memPayments) LoadOrderSnapshot(_ context.Context, id uuid.UUID) (Snapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.orders[id]
+	if !ok {
+		return Snapshot{}, ErrNotFound
+	}
+	return Snapshot{
+		OrderID: o.ID, UserEmail: fakeBuyerEmail, ReservationID: o.ReservationID, Status: o.Status,
+		TotalIDR: o.TotalIDR, PaymentRef: o.PaymentRef, PaidAt: m.paidAt[id],
+		Items: []EventItem{{CategoryID: o.CategoryID, Qty: o.Qty, UnitPriceIDR: o.TotalIDR / int64(o.Qty)}},
+	}, nil
+}
+
 func (m *memPayments) IncrementSoldWithinQuota(_ context.Context, categoryID uuid.UUID, qty int32) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -125,6 +139,7 @@ func (m *memPayments) IncrementSoldWithinQuota(_ context.Context, categoryID uui
 }
 
 type webhookFixture struct {
+	store *memStore
 	repo  *memPayments
 	stock *fakeStock
 	svc   *PaymentWebhookService
@@ -144,10 +159,12 @@ func newWebhookFixture(status Status, refStored bool) *webhookFixture {
 	}
 	repo.orders[o.ID] = o
 	stock := &fakeStock{}
-	svc := NewPaymentWebhookService(repo, newMemStore(), stock, discardLogger())
+	store := newMemStore()
+	svc := NewPaymentWebhookService(repo, store, stock, discardLogger())
+	svc.writeEvent = store.writeEvent
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	svc.now = func() time.Time { return now }
-	return &webhookFixture{repo: repo, stock: stock, svc: svc, order: o, now: now}
+	return &webhookFixture{store: store, repo: repo, stock: stock, svc: svc, order: o, now: now}
 }
 
 func (f *webhookFixture) event(status string) PaymentEvent {

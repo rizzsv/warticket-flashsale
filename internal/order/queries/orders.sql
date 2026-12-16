@@ -123,3 +123,20 @@ SET sold       = sold + sqlc.arg(qty),
     updated_at = now()
 WHERE id = sqlc.arg(id)
   AND sold + sqlc.arg(qty) <= quota;
+
+-- name: GetOrderEventHeader :one
+-- Order fields and the buyer's email for outbox event payloads (W4-02); read on the same transaction that
+-- changed the order, so it sees that change.
+SELECT o.id, o.user_id, u.email AS user_email, o.reservation_id, o.status, o.total_idr, o.payment_ref,
+       o.pay_before, o.paid_at
+FROM orders o
+JOIN users u ON u.id = o.user_id
+WHERE o.id = $1;
+
+-- name: ListOrderEventItems :many
+SELECT oi.category_id, c.name AS category_name, c.event_id, e.name AS event_name, oi.qty, oi.unit_price_idr
+FROM order_items oi
+JOIN ticket_categories c ON c.id = oi.category_id
+JOIN events e ON e.id = c.event_id
+WHERE oi.order_id = $1
+ORDER BY oi.id;

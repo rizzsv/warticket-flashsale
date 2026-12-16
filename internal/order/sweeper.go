@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/rizzsv/warticket-flashsale/internal/outbox"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 )
 
@@ -42,6 +43,8 @@ type ExpirySweeper struct {
 	batchSize int32
 	nowFn     func() time.Time
 	log       *slog.Logger
+	// writeEvent writes order.expired in the sweep transaction (W4-02); outbox.Add in production.
+	writeEvent outbox.Writer
 }
 
 // NewExpirySweeper constructs an ExpirySweeper.
@@ -56,13 +59,14 @@ func NewExpirySweeper(repo Repository, txPool postgres.Beginner, stock StockRele
 		log = slog.Default()
 	}
 	return &ExpirySweeper{
-		repo:      repo,
-		txPool:    txPool,
-		stock:     stock,
-		interval:  interval,
-		batchSize: batchSize,
-		nowFn:     time.Now,
-		log:       log,
+		repo:       repo,
+		txPool:     txPool,
+		stock:      stock,
+		interval:   interval,
+		batchSize:  batchSize,
+		nowFn:      time.Now,
+		log:        log,
+		writeEvent: outbox.Add,
 	}
 }
 
@@ -112,9 +116,13 @@ func (s *ExpirySweeper) SweepOnce(ctx context.Context) (ExpirySweepResult, error
 			if markErr != nil {
 				return fmt.Errorf("expire order %s: %w", row.ID, markErr)
 			}
-			if changed {
-				expired = append(expired, row)
+			if !changed {
+				continue
 			}
+			if err := writeSnapshotEvent(ctx, tx, s.writeEvent, txRepo.LoadOrderSnapshot, row.ID, newOrderExpiredEvent); err != nil {
+				return fmt.Errorf("write order.expired for %s: %w", row.ID, err)
+			}
+			expired = append(expired, row)
 		}
 		return nil
 	})

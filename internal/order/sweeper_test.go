@@ -25,6 +25,7 @@ func newSweeperFixture(t *testing.T) *sweeperFixture {
 	store.categories[f.catID] = CategoryPricing{ID: f.catID, PriceIDR: 100, Quota: 50}
 	f.sw = NewExpirySweeper(&memRepo{s: store}, store, stock, time.Millisecond, 10, discardLogger())
 	f.sw.nowFn = func() time.Time { return f.now }
+	f.sw.writeEvent = store.writeEvent
 	return f
 }
 

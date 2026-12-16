@@ -45,6 +45,7 @@ func newCheckoutFixture(t *testing.T) *checkoutFixture {
 		PaymentTTL: 15 * time.Minute, CallbackURL: testCallbackURL,
 	}, discardLogger())
 	f.svc.nowFn = func() time.Time { return f.now }
+	f.svc.writeEvent = store.writeEvent
 	t.Cleanup(func() {
 		if n := pays.calledInTx.Load(); n != 0 {
 			t.Errorf("payment gateway was called %d time(s) while a DB transaction was open", n)

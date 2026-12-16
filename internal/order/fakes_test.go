@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -14,7 +15,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rizzsv/warticket-flashsale/internal/order/payment"
+	"github.com/rizzsv/warticket-flashsale/internal/outbox"
 )
+
+// fakeBuyerEmail is the email the in-memory snapshots report for every buyer.
+const fakeBuyerEmail = "buyer@test.local"
 
 // memStore is an in-memory model of the checkout tables. Transactions are serialised (like row locks on
 // a single reservation) and rollback restores a snapshot, so "no order is formed" can be asserted.
@@ -32,6 +37,11 @@ type memStore struct {
 	snapReservations map[uuid.UUID]LockedReservation
 	snapOrders       map[uuid.UUID]Order
 	snapItems        map[uuid.UUID]Item
+
+	// events is the in-memory outbox: written only inside a transaction and discarded by rollback.
+	events     []outbox.Event
+	snapEvents []outbox.Event
+	eventErr   error
 
 	createOrderErr error
 	createItemErr  error
@@ -57,6 +67,7 @@ func (s *memStore) BeginTx(_ context.Context, _ pgx.TxOptions) (pgx.Tx, error) {
 	s.snapReservations = maps.Clone(s.reservations)
 	s.snapOrders = maps.Clone(s.orders)
 	s.snapItems = maps.Clone(s.items)
+	s.snapEvents = slices.Clone(s.events)
 	s.mu.Unlock()
 	s.inTx.Store(true)
 	return &memTx{s: s}, nil
@@ -87,10 +98,32 @@ func (t *memTx) Rollback(context.Context) error {
 	t.s.reservations = t.s.snapReservations
 	t.s.orders = t.s.snapOrders
 	t.s.items = t.s.snapItems
+	t.s.events = t.s.snapEvents
 	t.s.mu.Unlock()
 	t.s.inTx.Store(false)
 	t.s.txMu.Unlock()
 	return nil
+}
+
+// writeEvent is the outbox.Writer of the unit tests. Like outbox.Add, it refuses to run outside a transaction.
+func (s *memStore) writeEvent(_ context.Context, tx pgx.Tx, ev outbox.Event) error {
+	if tx == nil || !s.inTx.Load() {
+		return errors.New("outbox event written outside a transaction")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.eventErr != nil {
+		return s.eventErr
+	}
+	s.events = append(s.events, ev)
+	return nil
+}
+
+// committedEvents returns the outbox events of committed transactions.
+func (s *memStore) committedEvents() []outbox.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.events)
 }
 
 func (s *memStore) orderCount() int {
@@ -236,6 +269,26 @@ func (r *memRepo) ListExpiredPendingForUpdate(_ context.Context, now time.Time, 
 		}
 	}
 	return out, nil
+}
+
+func (r *memRepo) LoadOrderSnapshot(_ context.Context, id uuid.UUID) (Snapshot, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	o, ok := r.s.orders[id]
+	if !ok {
+		return Snapshot{}, ErrNotFound
+	}
+	snap := Snapshot{
+		OrderID: o.ID, UserID: o.UserID, UserEmail: fakeBuyerEmail, ReservationID: o.ReservationID,
+		Status: o.Status, TotalIDR: o.TotalIDR, PaymentRef: o.PaymentRef, PayBefore: o.PayBefore, PaidAt: o.PaidAt,
+		Items: []EventItem{},
+	}
+	for _, it := range r.s.items {
+		if it.OrderID == id {
+			snap.Items = append(snap.Items, EventItem{CategoryID: it.CategoryID, Qty: it.Qty, UnitPriceIDR: it.UnitPriceIDR})
+		}
+	}
+	return snap, nil
 }
 
 func (r *memRepo) MarkExpired(_ context.Context, id uuid.UUID) (bool, error) {
