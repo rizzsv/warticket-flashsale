@@ -49,6 +49,7 @@ type Order struct {
 	PayBefore     time.Time
 	CheckoutKey   pgtype.Text
 	PaidAt        pgtype.Timestamptz
+	ConfirmedAt   pgtype.Timestamptz
 }
 
 type OrderItem struct {
@@ -69,6 +70,12 @@ type OutboxEvent struct {
 	PublishedAt   pgtype.Timestamptz
 	Attempts      int32
 	LastError     pgtype.Text
+}
+
+type ProcessedMessage struct {
+	Consumer    string
+	MessageID   string
+	ProcessedAt time.Time
 }
 
 type ProcessedWebhook struct {
@@ -108,6 +115,17 @@ type StockDiscrepancy struct {
 	DetectedAt     time.Time
 }
 
+type Ticket struct {
+	ID         uuid.UUID
+	OrderID    uuid.UUID
+	Seq        int32
+	EventID    uuid.UUID
+	CategoryID uuid.UUID
+	Code       string
+	QrPng      []byte
+	IssuedAt   time.Time
+}
+
 type TicketCategory struct {
 	ID        uuid.UUID
 	EventID   uuid.UUID
@@ -117,6 +135,16 @@ type TicketCategory struct {
 	Sold      int32
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+type TicketEmail struct {
+	OrderID      uuid.UUID
+	Recipient    string
+	EmailSentAt  pgtype.Timestamptz
+	Attempts     int32
+	LastError    pgtype.Text
+	ClaimedUntil pgtype.Timestamptz
+	CreatedAt    time.Time
 }
 
 type User struct {

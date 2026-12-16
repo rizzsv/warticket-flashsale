@@ -99,6 +99,9 @@ func StartPostgres(ctx context.Context) (*PostgresEnv, error) {
 func (p *PostgresEnv) TruncateAll(ctx context.Context) error {
 	_, err := p.Pool.Exec(ctx, `
 		TRUNCATE TABLE
+			processed_messages,
+			ticket_emails,
+			tickets,
 			stock_discrepancies,
 			processed_webhooks,
 			outbox_events,
