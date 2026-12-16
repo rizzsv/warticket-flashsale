@@ -23,6 +23,8 @@ var (
 	// ErrNotConfirmed means the broker nacked a publish or the channel closed before confirming it. The message
 	// may or may not have been routed; callers must treat the publish as failed and may retry.
 	ErrNotConfirmed = errors.New("mq: publish not confirmed by the broker")
+	// ErrUnroutable means a mandatory message reached no queue; the broker returned it instead of storing it.
+	ErrUnroutable = errors.New("mq: message is unroutable")
 	// ErrInvalidMessage means a message is missing its id or type.
 	ErrInvalidMessage = errors.New("mq: message needs an id and a type")
 )
@@ -45,6 +47,9 @@ type Config struct {
 	// MinBackoff and MaxBackoff bound the reconnect delay, which doubles after each failed attempt.
 	MinBackoff time.Duration
 	MaxBackoff time.Duration
+	// Retry sends failed deliveries through delay queues to a dead-letter queue (W4-06). The zero value rejects
+	// failures to the queue's x-dead-letter-exchange instead.
+	Retry RetryPolicy
 }
 
 // Envelope is the JSON body of every message.
@@ -64,6 +69,9 @@ type Message struct {
 	Headers map[string]any
 	// Expiration is the per-message TTL in milliseconds as a decimal string, or empty for none.
 	Expiration string
+	// Mandatory makes PublishMessage fail with ErrUnroutable when no queue takes the message. Without it the
+	// broker confirms and drops such a message.
+	Mandatory bool
 }
 
 // Client is one supervised AMQP connection. Start Run in a goroutine; Publish and Consume wait for it.
@@ -76,8 +84,14 @@ type Client struct {
 	conn  *amqp.Connection
 	pub   *amqp.Channel
 	ready chan struct{} // closed while connected; replaced after a disconnect
+	// returns receives mandatory messages the broker could not route on pub. The broker sends basic.return
+	// before the publish confirm, so a publisher that drains it after its confirm sees its own return.
+	returns <-chan amqp.Return
 
 	pubMu sync.Mutex // serialises use of pub, which is not safe for concurrent use
+
+	retMu    sync.Mutex
+	returned map[string]int // message ids drained from returns but not yet claimed by their publisher
 }
 
 // New returns a Client that is not connected yet.
@@ -94,7 +108,7 @@ func New(cfg Config, topo Topology, log *slog.Logger) (*Client, error) {
 	if cfg.MaxBackoff < cfg.MinBackoff {
 		cfg.MaxBackoff = max(DefaultMaxBackoff, cfg.MinBackoff)
 	}
-	return &Client{cfg: cfg, topo: topo, log: log, ready: make(chan struct{})}, nil
+	return &Client{cfg: cfg, topo: topo, log: log, ready: make(chan struct{}), returned: map[string]int{}}, nil
 }
 
 // Run keeps the connection up until ctx ends: it dials, declares the topology, opens the confirm-mode publish
@@ -150,6 +164,9 @@ func (c *Client) connect() (*amqp.Connection, <-chan *amqp.Error, error) {
 	if err := pub.Confirm(false); err != nil {
 		return fail("enable publisher confirms", err)
 	}
+	// Buffered: the channel's dispatcher blocks on a full buffer. Only mandatory publishes are returned, and each
+	// publisher drains after its confirm, so it holds at most one entry per publish in flight.
+	returns := pub.NotifyReturn(make(chan amqp.Return, 256))
 
 	closed := make(chan *amqp.Error, 1)
 	connClosed := conn.NotifyClose(make(chan *amqp.Error, 1))
@@ -164,7 +181,7 @@ func (c *Client) connect() (*amqp.Connection, <-chan *amqp.Error, error) {
 	}()
 
 	c.mu.Lock()
-	c.conn, c.pub = conn, pub
+	c.conn, c.pub, c.returns = conn, pub, returns
 	close(c.ready)
 	c.mu.Unlock()
 	return conn, closed, nil
@@ -192,7 +209,7 @@ func (c *Client) drop(expected *amqp.Connection) {
 	if err := c.conn.Close(); err != nil && !errors.Is(err, amqp.ErrClosed) {
 		c.log.Debug("close rabbitmq connection", slog.String("error", err.Error()))
 	}
-	c.conn, c.pub = nil, nil
+	c.conn, c.pub, c.returns = nil, nil, nil
 	c.ready = make(chan struct{})
 }
 
@@ -257,8 +274,11 @@ func (c *Client) PublishMessage(ctx context.Context, exchange, routingKey string
 	if len(m.Headers) > 0 {
 		msg.Headers = amqp.Table(m.Headers)
 	}
+	c.mu.Lock()
+	returns := c.returns
+	c.mu.Unlock()
 	c.pubMu.Lock()
-	confirm, err := pub.PublishWithDeferredConfirmWithContext(ctx, exchange, routingKey, false, false, msg)
+	confirm, err := pub.PublishWithDeferredConfirmWithContext(ctx, exchange, routingKey, m.Mandatory, false, msg)
 	c.pubMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("mq: publish: %w", err)
@@ -270,7 +290,31 @@ func (c *Client) PublishMessage(ctx context.Context, exchange, routingKey string
 	if !acked {
 		return ErrNotConfirmed
 	}
+	if m.Mandatory && c.claimReturn(returns, m.ID) {
+		return ErrUnroutable
+	}
 	return nil
+}
+
+// claimReturn reports whether the broker returned a message with id, draining returns into c.returned first.
+func (c *Client) claimReturn(returns <-chan amqp.Return, id string) bool {
+	c.retMu.Lock()
+	defer c.retMu.Unlock()
+	for drained := false; !drained && returns != nil; {
+		select {
+		case r := <-returns:
+			c.returned[r.MessageId]++
+		default:
+			drained = true
+		}
+	}
+	if c.returned[id] == 0 {
+		return false
+	}
+	if c.returned[id]--; c.returned[id] == 0 {
+		delete(c.returned, id)
+	}
+	return true
 }
 
 // sleep waits for d or until ctx ends; it reports whether the full delay passed.

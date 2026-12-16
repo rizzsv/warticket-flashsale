@@ -102,7 +102,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 // rejected message lands in the DLQ of its own queue only.
 func TestIntegrationApplicationTopology(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	c, err := mq.New(mq.Config{URL: broker.URL, Exchange: messaging.ExchangeOrders}, messaging.Topology(), log)
+	c, err := mq.New(mq.Config{URL: broker.URL, Exchange: messaging.ExchangeOrders}, messaging.Topology(messaging.DefaultRetryDelays), log)
 	if err != nil {
 		t.Fatal(err)
 	}
