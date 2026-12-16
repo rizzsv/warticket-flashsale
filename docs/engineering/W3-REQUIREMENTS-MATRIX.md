@@ -9,6 +9,25 @@ Milestone goal (Linear): *"Selesai kalau double submit dan webhook dobel tetap m
 
 Status legend: ✅ verified with test evidence · 🟡 implemented, evidence pending merge · ⬜ not started.
 
+## Audit of the remaining scope (2026-12-16, before RIZ-23)
+
+Re-read in Linear: RIZ-23..26 descriptions, acceptance criteria, testing, DoD, comments (only the C6 decision on RIZ-23),
+relations, attachments (none) and sub-issues (none). Repository re-read: ADR-002, `reservation-flow.md`, migrations
+000001–000004, the stock Lua scripts, reservation, checkout and idempotency code, `Makefile`, compose and `go.mod`.
+Branch protection on `main`: PR required, 0 approvals, no required status checks, no force push or deletion.
+
+| Issue | Goal | Acceptance criteria | Depends on | Output | Status at audit |
+|---|---|---|---|---|---|
+| RIZ-21 | Idempotency-Key middleware | 4 AC (see below) | RIZ-20 | PR #16 | Done |
+| RIZ-22 | Transactional checkout | 5 AC + race test | RIZ-21, RIZ-17 | PR #17 `bd21bac` | Done |
+| RIZ-23 | Payment simulator `cmd/paysim` | intent→pay→signed webhook; duplicate mode same `event_id`; Docker Compose service; API client timeout; HMAC unit test; README; **C6** | RIZ-22 | simulator, `webhooksig`, compose service | Backlog |
+| RIZ-24 | `POST /v1/webhooks/payment` | 401 on bad/stale signature; 5× same webhook → PAID once, `sold` once; FAILED → stock back; PAID after expiry special, no oversell; 10 parallel duplicates | RIZ-23 | handler, migration `000005` | Backlog |
+| RIZ-25 | Redis vs Postgres stock reconciliation | key deleted → correct ≤ 1 min; wrong value logged + admin fix; no oversell alongside reservations; flush-during-traffic test; ADR-002 | RIZ-24 | job, admin endpoint, migration `000006` | Backlog |
+| RIZ-26 | E2E suite | 7 scenarios pass; stock invariant per test; < 2 min; W1-05 edge-case links | RIZ-25 | `make test-e2e`, `e2e` tag | Backlog |
+
+Execution order follows the dependency chain: RIZ-23 → RIZ-24 → RIZ-25 → RIZ-26. Nothing marked `MISSING`: every issue
+has a description, acceptance criteria, testing and DoD. New conflicts found by this audit are C7–C9 below.
+
 ## Dependency graph (Linear `blocks` / `blocked by`)
 
 ```
@@ -47,37 +66,45 @@ It is a strict chain, so issues are implemented in that order, one branch and on
 Note: the hash covers `method \0 request-URI \0 body`. The request-URI includes the query string, so this is a
 stricter superset of Linear's `method + path + body`.
 
-## RIZ-22 — W3-02 API checkout: reservasi jadi order dalam satu transaksi · 🟡 PR open
+## RIZ-22 — W3-02 API checkout: reservasi jadi order dalam satu transaksi · ✅ Done (PR #17, `bd21bac`)
 
 | Requirement | Acceptance criterion | Implementation | Test evidence | Status |
 |---|---|---|---|---|
-| Valid reservation → order `PENDING_PAYMENT`, reservation `CONVERTED` | AC1 | `internal/order/checkout.go` `Checkout` / `convertInTx` (`postgres.WithTx`) | `TestIntegrationCheckoutValidReservationBecomesPendingOrder` (HTTP, PG, Redis), `TestCheckoutValidReservationCreatesPendingOrderAndConvertsReservation` | 🟡 |
-| Expired reservation → 410, no order | AC2 | `convertInTx`: status `EXPIRED` or `expires_at <= now` under the lock → `ErrReservationExpired` → 410 `RESERVATION_EXPIRED` | `TestIntegrationCheckoutExpiredReservationIs410AndCreatesNoOrder`, `TestCheckoutExpiredReservationReturnsExpiredAndCreatesNoOrder` | 🟡 |
-| Another user's reservation → 404, existence not leaked | AC3 | `LockReservationForCheckout … WHERE id = $1 AND user_id = $2 FOR UPDATE` → `ErrReservationNotFound` → 404 | `TestIntegrationCheckoutForeignReservationIs404LikeMissingOne` (byte-identical 404 bodies), `TestCheckoutForeignAndMissingReservationsAreIndistinguishable` | 🟡 |
-| Two checkouts with **different** keys → the second gets 409 (unique constraint) | AC4 | Reservation `CONVERTED` under the lock → `ErrAlreadyCheckedOut`; `orders.reservation_id UNIQUE` → `ErrDuplicateReservation` → 409 `ORDER_ALREADY_EXISTS` | `TestIntegrationCheckoutTwiceWithDifferentKeysSecondIs409`, `TestIntegrationCheckoutParallelDifferentKeysCreateOneOrder` (12 parallel → 1×201, 11×409), `TestCheckoutUniqueViolationIsConflictAndRollsBack` | 🟡 |
-| No outbound HTTP inside the DB transaction | AC5 | `Checkout` calls `attachPaymentIntent` only after `WithTx` returns | Fake gateway probes from a second connection: order visible + order row not locked (`assertNoRPCInsideTx`); unit fake records `inTx` on every call. **Mutation test:** moving the call inside the tx fails both layers | 🟡 |
-| Body `reservation_id`; route wrapped by W3-01 middleware (step 1) | step | `internal/order/handler.go`, `cmd/api/main.go` (`RequireAuth` → `idem.Handler`) | `TestIntegrationCheckoutSameKeyIsReplayedNotRepeated`, `TestCheckoutHandlerRequestValidation` | 🟡 |
-| Total = category price from DB × qty (step 3, pitfall) | step | `GetCategoryPricing`; the request accepts only `reservation_id` (unknown fields rejected) | `TestCheckoutValidReservation…` (amount), `TestCheckoutHandlerRequestValidation/unknown_field`, `TestCheckoutRejectsOverflowingTotal` | 🟡 |
-| Payment deadline on the order (`pay_before`, ~15 min) (step 4) | step | `ORDER_PAYMENT_TTL=15m`, migration `000004` | `TestIntegrationCheckoutValidReservationBecomesPendingOrder` (pay_before ≈ now+15m) | 🟡 |
-| After commit: payment intent, store `payment_ref` (step 5) | step | `internal/order/payment` (`HTTPClient`, timeout, no `DefaultClient`), `SetPaymentRef` | `TestCreateIntentSendsContractAndReturnsRef`, `TestCreateIntentTimesOutInsteadOfWaitingForever` | 🟡 |
-| 201 body: `order_id, status, amount, payment_ref, pay_before` (step 6) | step | `CheckoutResult` | `TestCheckoutHandlerSuccessReturns201WithContractFields` | 🟡 |
-| Expired `PENDING_PAYMENT` orders swept, stock returned (step 7) | step | `internal/order/sweeper.go` `ExpirySweeper` (`FOR UPDATE OF o SKIP LOCKED`, `release_once.lua` keyed by reservation) run by `cmd/worker` | `TestIntegrationExpirySweeperExpiresUnpaidOrderAndReturnsStockOnce` (2 parallel sweepers → stock returned once), `TestExpirySweeper*` | 🟡 |
-| Testing: unit test of the service with mock repo + mock payment client | testing | `checkout_test.go`, `fakes_test.go` | 15 service tests, `-race` (+6 handler, 5 sweeper, 6 payment client) | 🟡 |
-| Testing: integration race of checkout vs sweeper near expiry, exactly one wins | testing | — | `TestIntegrationCheckoutVsSweeperRaceExactlyOneWins` (30 rounds, both sides won), `TestIntegrationCheckoutRaceDeterministicOrderings` | 🟡 |
-| Audit (owner, PR #17 hold): 502 after commit must not be stored; same-key retry resumes without a duplicate | C3 | Middleware `execute`: `status >= 500` → `Release` (DELETE), never `Complete`; checkout `resumableOrder` | `TestIntegrationAudit502IsNotStoredAndSameKeyRetryResumesSameOrder`, `…ConcurrentSameKeyRetriesAfter502` (10 parallel → 1 execution, 9× `409 IDEMPOTENCY_IN_PROGRESS`), `…CrashAfterCommitRecoversWithSameKey` (2 cases), `…GatewayTimeoutWithUnknownOutcomeConverges`. Mutation "store 5xx as COMPLETED" → 4 tests fail. | 🟡 |
-| DoD: W1-05 sequence diagram updated | DoD | `docs/design/reservation-flow.md` §1, §2, §3 (Alur 3 & 4), §4 (#2, #11–#13) | doc diff | 🟡 |
-| Migration up/down | DoD standar | `migrations/000004_checkout_payment_deadline.{up,down}.sql` | `TestIntegrationMigrationsRollBackAndReapply` (4→3 keeps orders, 3→4 backfills, 4→0→4) | 🟡 |
+| Valid reservation → order `PENDING_PAYMENT`, reservation `CONVERTED` | AC1 | `internal/order/checkout.go` `Checkout` / `convertInTx` (`postgres.WithTx`) | `TestIntegrationCheckoutValidReservationBecomesPendingOrder` (HTTP, PG, Redis), `TestCheckoutValidReservationCreatesPendingOrderAndConvertsReservation` | ✅ |
+| Expired reservation → 410, no order | AC2 | `convertInTx`: status `EXPIRED` or `expires_at <= now` under the lock → `ErrReservationExpired` → 410 `RESERVATION_EXPIRED` | `TestIntegrationCheckoutExpiredReservationIs410AndCreatesNoOrder`, `TestCheckoutExpiredReservationReturnsExpiredAndCreatesNoOrder` | ✅ |
+| Another user's reservation → 404, existence not leaked | AC3 | `LockReservationForCheckout … WHERE id = $1 AND user_id = $2 FOR UPDATE` → `ErrReservationNotFound` → 404 | `TestIntegrationCheckoutForeignReservationIs404LikeMissingOne` (byte-identical 404 bodies), `TestCheckoutForeignAndMissingReservationsAreIndistinguishable` | ✅ |
+| Two checkouts with **different** keys → the second gets 409 (unique constraint) | AC4 | Reservation `CONVERTED` under the lock → `ErrAlreadyCheckedOut`; `orders.reservation_id UNIQUE` → `ErrDuplicateReservation` → 409 `ORDER_ALREADY_EXISTS` | `TestIntegrationCheckoutTwiceWithDifferentKeysSecondIs409`, `TestIntegrationCheckoutParallelDifferentKeysCreateOneOrder` (12 parallel → 1×201, 11×409), `TestCheckoutUniqueViolationIsConflictAndRollsBack` | ✅ |
+| No outbound HTTP inside the DB transaction | AC5 | `Checkout` calls `attachPaymentIntent` only after `WithTx` returns | Fake gateway probes from a second connection: order visible + order row not locked (`assertNoRPCInsideTx`); unit fake records `inTx` on every call. **Mutation test:** moving the call inside the tx fails both layers | ✅ |
+| Body `reservation_id`; route wrapped by W3-01 middleware (step 1) | step | `internal/order/handler.go`, `cmd/api/main.go` (`RequireAuth` → `idem.Handler`) | `TestIntegrationCheckoutSameKeyIsReplayedNotRepeated`, `TestCheckoutHandlerRequestValidation` | ✅ |
+| Total = category price from DB × qty (step 3, pitfall) | step | `GetCategoryPricing`; the request accepts only `reservation_id` (unknown fields rejected) | `TestCheckoutValidReservation…` (amount), `TestCheckoutHandlerRequestValidation/unknown_field`, `TestCheckoutRejectsOverflowingTotal` | ✅ |
+| Payment deadline on the order (`pay_before`, ~15 min) (step 4) | step | `ORDER_PAYMENT_TTL=15m`, migration `000004` | `TestIntegrationCheckoutValidReservationBecomesPendingOrder` (pay_before ≈ now+15m) | ✅ |
+| After commit: payment intent, store `payment_ref` (step 5) | step | `internal/order/payment` (`HTTPClient`, timeout, no `DefaultClient`), `SetPaymentRef` | `TestCreateIntentSendsContractAndReturnsRef`, `TestCreateIntentTimesOutInsteadOfWaitingForever` | ✅ |
+| 201 body: `order_id, status, amount, payment_ref, pay_before` (step 6) | step | `CheckoutResult` | `TestCheckoutHandlerSuccessReturns201WithContractFields` | ✅ |
+| Expired `PENDING_PAYMENT` orders swept, stock returned (step 7) | step | `internal/order/sweeper.go` `ExpirySweeper` (`FOR UPDATE OF o SKIP LOCKED`, `release_once.lua` keyed by reservation) run by `cmd/worker` | `TestIntegrationExpirySweeperExpiresUnpaidOrderAndReturnsStockOnce` (2 parallel sweepers → stock returned once), `TestExpirySweeper*` | ✅ |
+| Testing: unit test of the service with mock repo + mock payment client | testing | `checkout_test.go`, `fakes_test.go` | 15 service tests, `-race` (+6 handler, 5 sweeper, 6 payment client) | ✅ |
+| Testing: integration race of checkout vs sweeper near expiry, exactly one wins | testing | — | `TestIntegrationCheckoutVsSweeperRaceExactlyOneWins` (30 rounds, both sides won), `TestIntegrationCheckoutRaceDeterministicOrderings` | ✅ |
+| Audit (owner, PR #17 hold): 502 after commit must not be stored; same-key retry resumes without a duplicate | C3 | Middleware `execute`: `status >= 500` → `Release` (DELETE), never `Complete`; checkout `resumableOrder` | `TestIntegrationAudit502IsNotStoredAndSameKeyRetryResumesSameOrder`, `…ConcurrentSameKeyRetriesAfter502` (10 parallel → 1 execution, 9× `409 IDEMPOTENCY_IN_PROGRESS`), `…CrashAfterCommitRecoversWithSameKey` (2 cases), `…GatewayTimeoutWithUnknownOutcomeConverges`. Mutation "store 5xx as COMPLETED" → 4 tests fail. | ✅ |
+| DoD: W1-05 sequence diagram updated | DoD | `docs/design/reservation-flow.md` §1, §2, §3 (Alur 3 & 4), §4 (#2, #11–#13) | doc diff | ✅ |
+| Migration up/down | DoD standar | `migrations/000004_checkout_payment_deadline.{up,down}.sql` | `TestIntegrationMigrationsRollBackAndReapply` (4→3 keeps orders, 3→4 backfills, 4→0→4) | ✅ |
 
-## RIZ-23 — W3-03 Payment gateway simulator · ⬜ Not started
+## RIZ-23 — W3-03 Payment gateway simulator · 🟡 PR open
 
 | Requirement | Acceptance criterion | Implementation | Test evidence | Status |
 |---|---|---|---|---|
-| Intent → pay → webhook sent with a valid signature | AC1 | — | — | ⬜ |
-| Duplicate mode sends the same webhook twice with the same `event_id` | AC2 | — | — | ⬜ |
-| Simulator runs in Docker Compose as a separate service | AC3 | — | — | ⬜ |
-| API client has a timeout | AC4 | Delivered early in RIZ-22: `payment.NewHTTPClient(…, PAYMENT_TIMEOUT)` | `TestCreateIntentTimesOutInsteadOfWaitingForever`, `TestCreateIntentHonoursContextCancellation` | 🟡 |
-| Unit test of the HMAC signing function (reused by W3-04) | testing | — | — | ⬜ |
-| DoD: README explains the simulator and chaos modes | DoD | — | — | ⬜ |
+| Intent → pay → webhook sent with a valid signature | AC1 | `internal/paysim` (`server.go`, `webhook.go`), `cmd/paysim` | `TestIntentPayDeliversSignedWebhook` (verified with `webhooksig.Verify` over the received raw bytes); manual run in Docker with an independent Python HMAC check → `signature_valid: true` | 🟡 |
+| Duplicate mode sends the same webhook twice with the same `event_id` | AC2 | `DUPLICATE_RATE` → second `Schedule` of the same `Event` (same marshalled bytes) | `TestDuplicateModeDeliversSameEventTwice` (2 deliveries, identical bytes, same `event_id`, both signatures valid), `TestDuplicateRateZeroDeliversOnce` | 🟡 |
+| Simulator runs in Docker Compose as a separate service | AC3 | `deploy/paysim.Dockerfile` (distroless, non-root), service `paysim` in `deploy/docker-compose.dev.yml` with `paysim -healthcheck` | `docker compose up -d --build --wait paysim` → `healthy`; intent → pay → webhook to the host verified | 🟡 |
+| API client has a timeout | AC4 | Delivered early in RIZ-22: `payment.NewHTTPClient(…, PAYMENT_TIMEOUT)` | `TestCreateIntentTimesOutInsteadOfWaitingForever`, `TestCreateIntentHonoursContextCancellation` (merged in PR #17) | ✅ |
+| Step 1: intents in memory (map + mutex) | step | `IntentStore` | `TestIntentStore*` | 🟡 |
+| Step 2: `POST /intents/{ref}/pay?result=success\|failed`, webhook after a 0–3 s delay | step | `payIntent`, `DELAY_MAX` (default `3s`) | `TestWebhookWaitsRandomFractionOfDelayMax`, `TestRandomDelayStaysWithinDelayMax`, `TestPayErrors` | 🟡 |
+| Step 3: payload `event_id, payment_ref, order_id, status, amount, paid_at`; `X-Signature` = hex(HMAC(secret, ts + "." + body)), `X-Timestamp` | step | `Event`, `webhooksig.Signer.Sign` | `TestSignMatchesIndependentVector` (vector computed with Python `hmac`), `TestIntentPayDeliversSignedWebhook` (strict decode, no extra fields) | 🟡 |
+| Step 4: `AUTO_PAY=true` pays right after the intent is created | step | `createIntent` → `settle` | `TestAutoPayAndFailRate` | 🟡 |
+| Step 5: chaos `DUPLICATE_RATE`, `DELAY_MAX`, `FAIL_RATE` | step | `Chaos`, `Config.Validate` (rates in [0,1]) | `TestAutoPayAndFailRate`, `TestPayWithoutResultUsesFailRate`, `TestConfigDefaultsAndValidation` | 🟡 |
+| Step 6: retry on non-2xx, max 5, backoff | step | `Dispatcher.deliver` (`WEBHOOK_MAX_ATTEMPTS=5`, exponential from `WEBHOOK_BACKOFF`, cap 30 s, re-signed per attempt) | `TestWebhookIsRetriedUntilAccepted`, `TestWebhookGivesUpAfterMaxAttempts`, `TestUnreachableCallbackIsRetriedThenAbandoned`, `TestBackoffDoublesAndCaps` | 🟡 |
+| **C6:** same `Idempotency-Key` + payload → same intent; different payload → rejected; concurrency and timeouts never create a second intent | owner decision | `IntentStore.Create` (key → intent under one mutex), `422 IDEMPOTENCY_KEY_REUSED` | `TestIntentStoreConcurrentSameKeyCreatesOneIntent` (64 goroutines), `TestConcurrentAPIClientCallsForOneOrderCreateOneIntent` (30 calls through the real API client), `TestTimedOutCreateIsConvergedByRetry`, `TestCreateIntentIdempotencyKeyOverHTTP`, `TestIntentStoreSameKeyDifferentPayloadIsRejected` | 🟡 |
+| Unit test of the HMAC signing function (reused by W3-04) | testing | `internal/platform/webhooksig` (`Sign` + `Verify`, used by RIZ-24) | `webhooksig_test.go`: valid, wrong (6 cases), stale/future, malformed (10 cases); 100 % coverage | 🟡 |
+| Pitfall: no `http.DefaultClient` | pitfall | Dispatcher builds its own `http.Client{Timeout}` without redirects | `NewDispatcher` | 🟡 |
+| DoD: README explains the simulator and chaos modes | DoD | README § *Payment Gateway Simulator* | doc diff | 🟡 |
 
 ## RIZ-24 — W3-04 Webhook pembayaran: verifikasi HMAC & update order idempotent · ⬜ Not started
 
@@ -121,4 +148,7 @@ stricter superset of Linear's `method + path + body`.
 | C3 | Linear does not say what happens when the order commits but the payment intent call fails or times out. | RIZ-22 | Respond `502 PAYMENT_GATEWAY_UNAVAILABLE` (+`Retry-After`, `order_id`). The 5xx makes the idempotency middleware release the key. A retry with the **same** key resumes the order (`orders.checkout_key`); a **different** key still gets 409 (AC4 holds). Orders that are never paid expire and return their stock. | Fail-closed: no oversell, no double order. Documented in `reservation-flow.md` #12. |
 | C4 | The order status `PAID_AFTER_EXPIRY` (RIZ-24 step 4) is not allowed by `chk_orders_status`. | RIZ-24 | To be added by RIZ-24's migration (`000005`). | Pending RIZ-24. |
 | C5 | With `AUTO_PAY` and a 0 s delay (RIZ-23), a webhook can arrive **before** checkout stores `payment_ref`. Locking the order by `payment_ref` alone (RIZ-24 step 3) would then miss it. | RIZ-23, RIZ-24 | RIZ-24 must also resolve the order by the payload's `order_id` and check that the reference matches, or attach it if it is missing. | Pending RIZ-24. |
-| C6 | Gateway timeout with unknown outcome: the intent may exist at the gateway while the API answered `502`. The API retries with the header `Idempotency-Key: <order_id>`, so it converges on one intent **only if the gateway deduplicates by that header**. RIZ-23's Linear criteria do not require this. | RIZ-22, RIZ-23 | No scope change. Left to the owner: either the RIZ-23 simulator honours the header, or a duplicate intent per order is accepted. Either way, only one order exists. RIZ-24 resolves payment by order, so it can mark that one order `PAID` at most once. | Owner decision pending. Recorded during the PR #17 audit, 2026-12-16. |
+| C6 | Gateway timeout with unknown outcome: the intent may exist at the gateway while the API answered `502`. The API retries with the header `Idempotency-Key: <order_id>`, so it converges on one intent **only if the gateway deduplicates by that header**. RIZ-23's Linear criteria do not require this. | RIZ-22, RIZ-23 | No scope change. Left to the owner: either the RIZ-23 simulator honours the header, or a duplicate intent per order is accepted. Either way, only one order exists. RIZ-24 resolves payment by order, so it can mark that one order `PAID` at most once. | **Decided by the owner (2026-12-16): option 1.** The simulator honours `Idempotency-Key`; one order yields exactly one intent per key. Implemented in RIZ-23 (see its C6 row). |
+| C7 | RIZ-25 step 1 subtracts only "HELD **not yet expired**". An expired HELD reservation that the sweeper has not processed yet still holds its units in Redis; the sweeper returns them later with `release_once`. Leaving them out of `expected` would return those units twice (once by reconciliation, once by the sweeper): over-allocation, against AC3. | RIZ-25 | `expected = quota − sold − Σqty(all HELD) − Σqty(all PENDING_PAYMENT)`. A row leaves the formula only when its status changes, which is exactly when the sweeper returns its stock. | AC3 (no oversell) outranks the wording of a technical step. Recorded at the audit before RIZ-23. |
+| C8 | Both existing Redis warm-ups use `quota − sold` and ignore HELD and PENDING_PAYMENT: API startup (`cmd/api/main.go`, `WarmUpAll`) and the reservation service's lazy warm-up (`reserveStockWithLazyWarmUp`). After a Redis restart this overstates stock. ADR-002 already says warm-up should use `quota − sold − active_held`. | RIZ-25 | RIZ-25 step 3 ("key missing → set to `expected`") covers it: both warm-ups use the same expected-stock computation. | ADR-002 + RIZ-25 step 3. |
+| C9 | A reservation decrements Redis **before** inserting its HELD row. If Redis loses its data exactly while some reservations are in that window, their decrements are lost and the rebuilt counter is too high by their quantity. No formula over PostgreSQL can see rows that are not committed yet. | RIZ-25, RIZ-24 | Bounded by the requests in flight at that instant. The final guard stays `CHECK (sold <= quota)`, and RIZ-24 handles a PAID that would exceed quota without overselling or retry loops. Documented in ADR-002 "Kalau Redis mati". | Residual risk, not removable within RIZ-25's design without changing the reservation path. |
