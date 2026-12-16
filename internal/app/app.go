@@ -1,0 +1,171 @@
+// Package app wires the HTTP API and the background worker from their parts. cmd/api, cmd/worker and the
+// end-to-end tests all run this wiring, so the tests exercise exactly what is deployed.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/rizzsv/warticket-flashsale/internal/auth"
+	"github.com/rizzsv/warticket-flashsale/internal/catalog"
+	"github.com/rizzsv/warticket-flashsale/internal/order"
+	"github.com/rizzsv/warticket-flashsale/internal/order/payment"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/httpserver"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/idempotency"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/webhooksig"
+	"github.com/rizzsv/warticket-flashsale/internal/reconcile"
+	"github.com/rizzsv/warticket-flashsale/internal/reservation"
+	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
+)
+
+// Deps are the connections and settings shared by the API and the worker.
+type Deps struct {
+	Config config.Config
+	Pool   *pgxpool.Pool
+	Redis  *goredis.Client
+	Log    *slog.Logger
+}
+
+// NewAPI builds the HTTP API router. Before returning it restores missing Redis stock keys from PostgreSQL and
+// reports differences (W3-05 step 5), so the API never serves reservations from an empty Redis.
+func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http.Handler, error) {
+	if webhookSigner == nil {
+		return nil, errors.New("api needs a webhook signer")
+	}
+	cfg, log := d.Config, d.Log
+
+	readiness := func(checkCtx context.Context) error {
+		probeCtx, cancel := context.WithTimeout(checkCtx, cfg.ReadinessTimeout)
+		defer cancel()
+
+		return errors.Join(
+			postgres.Ping(probeCtx, d.Pool),
+			redis.Ping(probeCtx, d.Redis),
+		)
+	}
+
+	tokenMgr, err := auth.NewTokenManager(cfg.JWTSecret, cfg.JWTIssuer, cfg.JWTTTL)
+	if err != nil {
+		return nil, err
+	}
+	authSvc, err := auth.NewService(auth.NewPostgresUserRepository(d.Pool), tokenMgr)
+	if err != nil {
+		return nil, err
+	}
+	authHandler := auth.NewHandler(authSvc, log)
+
+	catalogRepo := catalog.NewPostgresRepository(d.Pool)
+	stockStore := stock.NewRedisStore(d.Redis)
+
+	// Startup warm-up: missing keys are restored to quota − sold − HELD − PENDING_PAYMENT, not quota − sold
+	// (conflict C8), and differences are reported. Nothing is corrected automatically.
+	resvLocker := reservation.NewRedisLocker(d.Redis)
+	reconciler := reconcile.NewService(reconcile.NewPostgresRepository(d.Pool), d.Pool, stockStore, resvLocker, log)
+	if _, err := reconciler.ReconcileAll(ctx, reconcile.ModeReport, reconcile.SourceStartup); err != nil {
+		return nil, fmt.Errorf("warmup redis stock: %w", err)
+	}
+
+	catalogSvc := catalog.NewService(catalogRepo, d.Pool, catalog.NewRedisEventCache(d.Redis), stockStore, log)
+	catalogHandler := catalog.NewHandler(catalogSvc, log)
+
+	resvSvc := reservation.NewService(reservation.NewPostgresRepository(d.Pool), catalogRepo, stockStore, resvLocker,
+		cfg.ReservationTTL, log, reservation.WithExpectedStock(reconciler.ExpectedAvailable))
+	resvHandler := reservation.NewHandler(resvSvc, log)
+
+	idemStore, err := idempotency.NewPostgresStore(d.Pool, cfg.IdempotencyTTL, cfg.IdempotencyLockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	idem := idempotency.New(idemStore, func(r *http.Request) (uuid.UUID, bool) {
+		identity, ok := auth.UserFromContext(r.Context())
+		return identity.UserID, ok
+	}, log)
+
+	paymentClient, err := payment.NewHTTPClient(cfg.PaymentBaseURL, cfg.PaymentTimeout)
+	if err != nil {
+		return nil, err
+	}
+	checkoutSvc := order.NewCheckoutService(order.NewPostgresRepository(d.Pool), d.Pool, paymentClient, order.CheckoutConfig{
+		PaymentTTL:  cfg.OrderPaymentTTL,
+		CallbackURL: cfg.PaymentCallbackURL,
+	}, log)
+	orderHandler := order.NewHandler(checkoutSvc, log)
+
+	webhookSvc := order.NewPaymentWebhookService(order.NewPaymentRepository(d.Pool), d.Pool, stockStore, log)
+	webhookHandler := order.NewWebhookHandler(webhookSvc, webhookSigner, log)
+
+	requireAuth := auth.RequireAuth(tokenMgr, log)
+	return httpserver.NewRouter(cfg, log, readiness, func(r chi.Router) {
+		authHandler.RegisterRoutes(r)
+		catalogHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
+		reconcile.NewHandler(reconciler, log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
+		resvHandler.RegisterRoutes(r, requireAuth)
+		orderHandler.RegisterRoutes(r, requireAuth, idem.Handler)
+		webhookHandler.RegisterRoutes(r)
+	}), nil
+}
+
+// RunWorker runs the expired reservation sweeper, the expired order sweeper, idempotency key cleanup and Redis
+// stock reconciliation until ctx ends or the reservation sweeper fails; it then stops the others and waits.
+func RunWorker(ctx context.Context, d Deps) error {
+	cfg, log := d.Config, d.Log
+
+	catalogRepo := catalog.NewPostgresRepository(d.Pool)
+	resvRepo := reservation.NewPostgresRepository(d.Pool)
+	stockStore := stock.NewRedisStore(d.Redis)
+	resvLocker := reservation.NewRedisLocker(d.Redis)
+
+	sweeper := reservation.NewSweeper(resvRepo, d.Pool, catalogRepo, stockStore, resvLocker, cfg.SweeperInterval,
+		cfg.SweeperBatchSize, log)
+
+	idemStore, err := idempotency.NewPostgresStore(d.Pool, cfg.IdempotencyTTL, cfg.IdempotencyLockTimeout)
+	if err != nil {
+		return err
+	}
+
+	orderSweeper := order.NewExpirySweeper(order.NewPostgresRepository(d.Pool), d.Pool, stockStore,
+		cfg.SweeperInterval, cfg.SweeperBatchSize, log)
+
+	// W3-05 step 5: at startup and every RECONCILE_INTERVAL (default 1m), report mode only.
+	reconciler := reconcile.NewService(reconcile.NewPostgresRepository(d.Pool), d.Pool, stockStore, resvLocker, log)
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		reconciler.Run(ctx, cfg.ReconcileInterval, reconcile.ModeReport)
+	}()
+	go func() {
+		defer wg.Done()
+		idempotency.RunCleanup(ctx, idemStore, cfg.IdempotencyCleanupInterval, log)
+	}()
+	go func() {
+		defer wg.Done()
+		if err := orderSweeper.Run(ctx); err != nil {
+			log.Error("order expiry sweeper exited with error", slog.String("error", err.Error()))
+		}
+	}()
+
+	runErr := sweeper.Run(ctx)
+	cancel()
+	wg.Wait()
+	if runErr != nil {
+		log.Error("worker exited with error", slog.String("error", runErr.Error()))
+	}
+	return runErr
+}
