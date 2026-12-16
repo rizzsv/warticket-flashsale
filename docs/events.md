@@ -129,7 +129,7 @@ apa pun.
 |---|---|---|
 | `order.paid.ticket` | `ticket.Issuer` | `tickets` (satu baris per kursi, `seq` 1..qty, kode unik global `uq_tickets_code`, QR PNG) + `ticket_emails`; setelah commit: email e-tiket |
 | `order.paid.confirm` | `ticket.Confirmer` | `orders.confirmed_at = now()` (keputusan C1: timestamp, bukan status baru) |
-| `order.paid.report` | — | Consumer rekap menyusul (W4-05) |
+| `order.paid.report` | `report.Reporter` | `sales_summary` per (event, kategori): `tickets_sold += qty`, `revenue_idr += qty × harga`, `orders_count += 1` (W4-05) |
 
 **Dua langkah di `order.paid.ticket`.** (1) Satu transaksi: `processed_messages`, cek order `PAID` dan pemiliknya,
 insert tiket (`ON CONFLICT (order_id, seq) DO NOTHING`, jadi pesan *berbeda* untuk order yang sama pun tidak menambah
@@ -145,12 +145,27 @@ keluar akan meninggalkan email berisi kode yang tidak pernah ada.
 **Pesan yang tidak bisa diproses** (envelope/payload rusak, `id` ≠ `message_id`, order tidak `PAID`, `user_id` bukan
 pemilik order) dikembalikan sebagai error → `Nack` tanpa requeue → DLQ. Retry bertahap menyusul di W4-06.
 
+## Rekap penjualan (W4-05)
+
+`sales_summary` adalah read model (CQRS ringan): dashboard admin (`GET /v1/admin/events/{id}/summary`) membaca satu
+tabel kecil, tidak menghitung `orders` saat war. Consumer menyimpan `processed_messages` dan increment
+(`INSERT … ON CONFLICT (event_id, category_id) DO UPDATE SET x = sales_summary.x + EXCLUDED.x`) dalam satu transaksi,
+jadi pesan dobel tidak menambah angka. Item satu order dijumlahkan per kategori dulu; order dihitung sekali per kategori.
+
+Migrasi `000010` mengisi awal rekap dari order `PAID` yang tidak punya baris outbox `order.paid` (dibayar sebelum W4-02,
+tidak akan pernah punya event). Order yang punya event dihitung consumer, jadi tidak ada yang terhitung dua kali.
+
+**Cek konsistensi:** `make verify-summary` membandingkan `sales_summary` dengan hitungan langsung dari order `PAID`
+(`order_items`) dan keluar dengan kode 1 bila berbeda. Jalankan setelah antrean kosong; order yang baru saja dibayar mungkin
+belum masuk rekap.
+
 ## Kode
 
 | Bagian | Lokasi |
 |---|---|
 | `outbox.Add`, `outbox.Event`, `ErrDuplicateEvent` | `internal/outbox/outbox.go` |
 | Consumer `order.paid` (e-tiket, konfirmasi), `GET /v1/orders/{id}/tickets` | `internal/ticket` |
+| Consumer rekap, `GET /v1/admin/events/{id}/summary`, perbandingan rekap vs order | `internal/report`, `cmd/verifysummary` |
 | Tipe event dan payload versi 1 | `internal/order/events.go` |
 | Penulisan di checkout / webhook / sweeper | `internal/order/checkout.go`, `webhook.go`, `sweeper.go` |
 | Aturan database | `migrations/000007_outbox_order_events.up.sql` |

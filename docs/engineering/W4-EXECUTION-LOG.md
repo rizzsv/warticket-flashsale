@@ -10,8 +10,8 @@ Catatan eksekusi milestone W4 (`RIZ-27` … `RIZ-33`). Diperbarui setiap issue s
 | RIZ-27 | W4-01 Setup RabbitMQ: exchange & queue | ✅ Done (PR #23, merge `5a438a9`) |
 | RIZ-28 | W4-02 Outbox pattern | ✅ Done (PR #24, merge `78c7ce6`) |
 | RIZ-29 | W4-03 Outbox relay | ✅ Done (PR #25, merge `9f95261`) |
-| RIZ-30 | W4-04 Consumer e-tiket + email | 🟡 In Progress |
-| RIZ-31 | W4-05 Consumer rekap penjualan | ⬜ Backlog |
+| RIZ-30 | W4-04 Consumer e-tiket + email | ✅ Done (PR #26, merge `0917809`) |
+| RIZ-31 | W4-05 Consumer rekap penjualan | 🟡 In Progress |
 | RIZ-32 | W4-06 Retry backoff & DLQ | ⬜ Backlog |
 | RIZ-33 | W4-07 Integration test ketahanan | ⬜ Backlog |
 
@@ -157,7 +157,7 @@ dan tidak dihitung; diulang dengan mutasi yang ter-compile.
 ## RIZ-30 — W4-04 Consumer order.paid: konfirmasi order & kirim e-tiket
 
 - **Branch:** `rizqsyafriano/riz-30-w4-04-consumer-orderpaid-konfirmasi` (dari `main` `9f95261`)
-- **Linear:** Backlog → In Progress (2026-12-16)
+- **Linear:** Backlog → In Progress → Done (2026-12-16), PR #26 di-merge squash `0917809` (tree = head PR `e9176a1`)
 - **Migrasi:** `000009_tickets` (`processed_messages`, `tickets`, `ticket_emails`, `orders.confirmed_at`)
 - **Dependency baru:** `github.com/wneessen/go-mail v0.8.1`, `github.com/skip2/go-qrcode`. go-mail v0.8.2 meminta Go ≥ 1.26.10 dan
   menaikkan direktif `go` modul; ditolak (perubahan toolchain lintas proyek), dipakai v0.8.1 (`go 1.25.0`), `go.mod` tetap `go 1.26.2`.
@@ -199,3 +199,42 @@ dan tidak dihitung; diulang dengan mutasi yang ter-compile.
 | E: dedupe `processed_messages` dimatikan | `TestIntegrationDuplicateMessageStopsAtProcessedMessages` (9 kode untuk 3 delivery) |
 
 Semua file dikembalikan byte-identik (`cmp`).
+
+---
+
+## RIZ-31 — W4-05 Consumer rekap penjualan per event
+
+- **Branch:** `rizqsyafriano/riz-31-w4-05-consumer-rekap-penjualan-per` (dari `main` `0917809`)
+- **Linear:** Backlog → In Progress (2026-12-17)
+- **Migrasi:** `000010_sales_summary` (+ backfill order `PAID` tanpa event `order.paid`)
+- **Kode:** `internal/report` (consumer, read model, admin handler, Compare), `cmd/verifysummary` (`make verify-summary`)
+
+### Verifikasi manual (dev)
+
+Migrasi `000010` diterapkan (up saja); backfill 0 baris (satu-satunya order `PAID` punya event). Worker dijalankan:
+event `order.paid` order demo RIZ-30 yang menunggu di `order.paid.report` diproses (`sale added to summary`). Rekap:
+Jakarta Stadium Flash Concert / VIP Seated, 2 tiket, Rp3.000.000, 1 order. `make verify-summary` → `OK: sales_summary
+matches PAID orders (1 event/category rows)`, exit 0. Worker dihentikan SIGTERM, 0 ERROR.
+
+### Mutation test
+
+| Mutasi | Test yang gagal |
+|---|---|
+| A: dedupe `processed_messages` dimatikan | `TestIntegrationDuplicateMessagesAddOnce` (13 delivery → 39 tiket, 13 order), `TestIntegrationHundredPaidOrders…` |
+| B: upsert menimpa, bukan menambah | `TestIntegrationHundredPaidOrders…` (rekap 1 tiket vs 93) |
+| C: order dihitung per item, bukan per kategori | `TestDecodePaidAndSales` |
+| D: perbandingan menghitung semua status | `TestIntegrationHundredPaidOrders…` (88 vs 78 tiket: order FAILED ikut terhitung) |
+
+Percobaan pertama mutasi A tidak ter-compile (variabel tak terpakai) dan tidak dihitung; diulang dengan mutasi yang
+ter-compile. Selama run ulang itu, audit proses (atas permintaan owner): satu proses `report.test` aktif ±33 s, CPU 5–7 %
+(menunggu boot container Testcontainers), selesai sendiri; tidak ada proses menggantung. Semua file dikembalikan
+byte-identik (`cmp`), salinan cadangan di scratchpad dihapus, 0 penanda `MUTATION` di source.
+
+### Gate: flake container saat `make test-integration`
+
+Run penuh pertama: `internal/ticket` FAIL di TestMain, bukan di test: `start postgres container: … wait until ready:
+external check: dial: context deadline exceeded` setelah ±61 s. Penyebab: `tcpostgres.BasicWaitStrategies` memberi tiap
+pengecekan default 60 s (`defaultStartupTimeout`), sedangkan deadline TestMain 5 menit tidak berpengaruh; dengan ±13 paket
+yang menyalakan container bersamaan (RIZ-31 menambah satu), Postgres `ticket` siap lebih lambat dari 60 s. Perbaikan
+(test infra lintas milestone, alasan ini): `testutil.StartPostgres` memakai pengecekan yang sama dengan deadline 3 menit
+(`containerStartupTimeout`). Run penuh ulang: 25 paket ok, 0 DATA RACE, `internal/ticket` ok (45 s); e2e ok (42 s).
