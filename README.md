@@ -7,7 +7,7 @@
 
 Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ribuan pengguna yang memperebutkan stok terbatas secara bersamaan. Sistem dirancang untuk mencegah **overselling** (stok terjual melebihi kuota), mencegah **double charge** saat terjadi retry atau duplikasi pembayaran, dan memastikan **tidak ada event transaksi yang hilang** saat proses gagal.
 
-> **Status saat ini — Phase W1–2 (Katalog & Reservasi) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). **W3 (berjalan):** middleware `Idempotency-Key` (`RIZ-21`) `POST /v1/checkout` transaksional (`RIZ-22`: reservasi `HELD` → order `PENDING_PAYMENT` dalam satu transaksi, payment intent diminta setelah commit, order kedaluwarsa dikembalikan stoknya oleh worker), payment gateway simulator `cmd/paysim` (`RIZ-23`: webhook bertanda tangan HMAC-SHA256, mode chaos, intent idempoten per `Idempotency-Key`), dan webhook pembayaran `POST /v1/webhooks/payment` (`RIZ-24`: verifikasi HMAC atas raw body, dedup `event_id`, `PAID` menaikkan `sold` tepat sekali, `FAILED` mengembalikan stok, pembayaran terlambat → `PAID_AFTER_EXPIRY`), dan rekonsiliasi stok Redis vs PostgreSQL (`RIZ-25`: job worker tiap 1 menit + saat startup, mode lapor ke `stock_discrepancies`, perbaikan lewat `POST /v1/admin/categories/{id}/reconcile?fix=true`). Test e2e (sisa W3), RabbitMQ/outbox relay (W4), waiting room/load test (W5), dan CI/CD (W6) belum diimplementasikan.
+> **Status saat ini — Phase W1–2 (Katalog & Reservasi) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). **W3 (berjalan):** middleware `Idempotency-Key` (`RIZ-21`) `POST /v1/checkout` transaksional (`RIZ-22`: reservasi `HELD` → order `PENDING_PAYMENT` dalam satu transaksi, payment intent diminta setelah commit, order kedaluwarsa dikembalikan stoknya oleh worker), payment gateway simulator `cmd/paysim` (`RIZ-23`: webhook bertanda tangan HMAC-SHA256, mode chaos, intent idempoten per `Idempotency-Key`), dan webhook pembayaran `POST /v1/webhooks/payment` (`RIZ-24`: verifikasi HMAC atas raw body, dedup `event_id`, `PAID` menaikkan `sold` tepat sekali, `FAILED` mengembalikan stok, pembayaran terlambat → `PAID_AFTER_EXPIRY`), dan rekonsiliasi stok Redis vs PostgreSQL (`RIZ-25`: job worker tiap 1 menit + saat startup, mode lapor ke `stock_discrepancies`, perbaikan lewat `POST /v1/admin/categories/{id}/reconcile?fix=true`), dan suite e2e checkout `make test-e2e` (`RIZ-26`: double submit, retry key sama, key beda, webhook dobel/gagal/telat/palsu, reservasi kedaluwarsa, flash sale dengan gateway chaos; invariant stok dicek di akhir setiap test). RabbitMQ/outbox relay (W4), waiting room/load test (W5), dan CI/CD (W6) belum diimplementasikan.
 
 ---
 
@@ -99,6 +99,7 @@ flowchart LR
 │   └── adr/
 │       └── 001-monolith-modular-dan-stack.md
 ├── internal/
+│   ├── app/                    # Perakitan API & worker, dipakai cmd/api, cmd/worker, dan suite e2e
 │   ├── catalog/                # Domain katalog (placeholder doc.go, W1)
 │   ├── order/                  # Checkout transaksional, webhook pembayaran, order expiry sweeper (W3)
 │   │   └── payment/            # Client HTTP payment gateway (timeout, tanpa DefaultClient)
@@ -113,6 +114,8 @@ flowchart LR
 │       ├── redis/              # go-redis wrapper & sanitasi error
 │       └── webhooksig/         # Tanda tangan & verifikasi HMAC-SHA256 webhook (timestamp + raw body)
 ├── loadtest/                   # Placeholder skrip k6 (W5)
+├── test/
+│   └── e2e/                    # Suite end-to-end checkout & pembayaran (-tags=e2e, `make test-e2e`)
 ├── migrations/
 │   ├── 000001_init.up.sql      # Baseline migration (SELECT 1)
 │   └── 000001_init.down.sql    # Rollback baseline migration
@@ -314,6 +317,7 @@ Jalankan `make` atau `make help` untuk melihat daftar target lengkap:
 | `make test` | Menjalankan unit test (`-race -coverprofile=coverage.out`, cepat, tanpa Docker) |
 | `make cover` | Menampilkan ringkasan coverage per fungsi dan menghasilkan `coverage.html` |
 | `make test-integration` | Menjalankan integration test Testcontainers (`-tags=integration`, otomatis nyalakan Postgres & Redis, hanya butuh Docker) |
+| `make test-e2e` | Menjalankan suite end-to-end checkout (`-tags=e2e`): API asli via `httptest`, payment simulator, worker, Postgres & Redis Testcontainers (hanya butuh Docker, < 1 menit) |
 | `make run-worker` | Menjalankan `cmd/worker` (sweeper reservasi expired) dengan memuat `.env` / `.env.example` |
 | `make sqlc` | Generate kode SQL type-safe via `sqlc` (`v1.31.1`) |
 | `make seed` | Seed data dev (2 event + 1 admin + 3 user, idempoten) |
@@ -336,6 +340,7 @@ make lint               # golangci-lint v1.64.8
 make test               # unit test dengan race detector & coverage.out (tanpa Docker)
 make cover              # ringkasan coverage per fungsi + coverage.html
 make test-integration   # integration test Testcontainers (Postgres 16.16 + Redis 7.4.12, hanya butuh Docker)
+make test-e2e           # e2e checkout: API + paysim + worker lewat HTTP (hanya butuh Docker)
 make build              # kompilasi bin/api(.exe) & bin/worker(.exe)
 ```
 
@@ -347,6 +352,20 @@ make build              # kompilasi bin/api(.exe) & bin/worker(.exe)
 | Dependensi eksternal | Tidak butuh Docker, Postgres, atau Redis (memakai mock / in-memory store) | Hanya butuh Docker daemon aktif (tidak perlu `make compose-up` manual) |
 | Infrastruktur | In-memory | Testcontainers otomatis menyalakan `postgres:16.16-alpine` (dengan migrasi `golang-migrate`) & `redis:7.4.12-alpine` sekali per package, lalu membersihkan container saat selesai |
 | Cakupan uji | Logika domain, validasi, state machine, HTTP handler, 100 vs 10 concurrency race (`internal/reservation` 75.6%, `internal/auth` 75.5%, `internal/catalog` 70.5%) | Constraint DB `CHECK (sold <= quota)`, `WithTx` commit/rollback, Redis Lua 1.000 goroutine vs 100 stok, alur end-to-end auth → katalog → reservasi, dan 2 instance sweeper paralel pada 200 reservasi expired |
+
+### Suite e2e (`make test-e2e`)
+
+`test/e2e` menjalankan sistem utuh di dalam proses test: router API dari `internal/app` (perakitan yang sama dengan
+`cmd/api`) di `httptest.NewServer`, payment simulator `internal/paysim` yang mengirim webhook bertanda tangan kembali ke
+API, dan loop worker asli (`app.RunWorker`, sweeper tiap 100 ms). Setiap test memulai dari database dan Redis kosong,
+membuat event lewat endpoint admin, mendaftarkan pembeli lewat `/v1/auth`, dan diakhiri cek invariant
+`sold + stok Redis + HELD + PENDING_PAYMENT = quota` setelah semua webhook tertunda terkirim dan worker berhenti. Menunggu
+pekerjaan asinkron memakai polling dengan batas waktu, bukan `sleep`.
+
+Suite ini sengaja tanpa `-race`: bcrypt cost 12 (pure Go) butuh ~5 detik per hash di bawah race detector
+(~0,4 detik tanpa), sehingga suite akan jauh melewati batas 2 menit. Kode yang sama sudah berjalan dengan `-race` di
+`make test` dan `make test-integration`. Hubungan test dengan edge case ada di
+[`docs/design/reservation-flow.md` §4](docs/design/reservation-flow.md).
 
 Pre-commit hook di `.githooks/pre-commit` berjalan otomatis saat `git commit` (setelah `git config core.hooksPath .githooks`), memblokir file Go yang belum terformat `gofmt`/`goimports`, dan menjalankan `make lint`.
 
