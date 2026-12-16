@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Tanggal:** 2026-12-16
 - **Konteks Milestone:** `W4 · Queue, outbox, retry & DLQ` (`RIZ-27`)
+- **Update 2026-12-16 (`RIZ-29`, W4-03):** relay outbox memakai polling publisher; CDC dicatat sebagai alternatif di §4.1.
 - **Terkait:** ADR-001 (monolit modular, "Arah Async Queue (Planned W4)"), [`docs/messaging.md`](../messaging.md) (topologi)
 
 ---
@@ -76,6 +77,18 @@ Jaminan pengiriman yang dipakai adalah **at-least-once + consumer idempotent**, 
   antrean yang sudah ada tidak bisa diubah.
 - Pesan tanpa binding (mis. `order.created` sebelum ada consumernya) di-confirm lalu dibuang broker; itu disengaja,
   event tetap tercatat di `outbox_events`.
+
+### 4.1 Relay outbox: polling publisher, bukan CDC (W4-03)
+
+Event order ditulis ke `outbox_events` di transaksi yang sama dengan perubahan order (W4-02). Relay di worker
+mengklaim baris belum terkirim dengan `FOR UPDATE SKIP LOCKED`, menerbitkannya dengan publisher confirms, lalu
+mengisi `published_at`.
+
+| Alternatif | Keputusan |
+|---|---|
+| **Polling publisher** (dipilih) | Hanya butuh PostgreSQL dan worker yang sudah ada. Latensi = interval polling (500 ms, terukur < 1 s). Beban: satu query berindeks parsial per 500 ms per relay. |
+| **CDC / transaction log tailing** (Debezium + logical replication) | Latensi lebih rendah dan tanpa polling, tetapi menambah Kafka Connect/Debezium, replication slot yang harus dipantau (WAL menumpuk bila slot macet), dan operasional yang tidak sebanding untuk satu node dev. Masuk akal bersama Kafka (§5 butir 4). |
+| **`LISTEN/NOTIFY`** untuk membangunkan relay | Opsional; ditunda karena polling sudah memenuhi target dan NOTIFY butuh koneksi khusus. Mudah ditambahkan tanpa mengubah kontrak. |
 
 ## 5. Kapan Pindah ke Kafka
 

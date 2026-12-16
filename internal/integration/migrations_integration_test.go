@@ -18,7 +18,8 @@ import (
 // left untouched). It steps every migration down to version 0 and back up, checks that 000004 keeps existing
 // orders on rollback and backfills pay_before on re-apply, and that 000005 refuses to roll back over an order
 // that still needs a refund decision (PAID_AFTER_EXPIRY) without changing anything, that 000006 rolls back
-// and re-applies on its own, and that 000007 (outbox order-event rules) rolls back and re-applies.
+// and re-applies on its own, that 000007 (outbox order-event rules) rolls back and re-applies, and that 000008
+// (relay bookkeeping) drops and restores attempts/last_error without touching outbox rows.
 func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -44,8 +45,8 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	})
 
 	latest, dirty, err := m.Version()
-	if err != nil || dirty || latest < 7 {
-		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 7", latest, dirty, err)
+	if err != nil || dirty || latest < 8 {
+		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 8", latest, dirty, err)
 	}
 
 	columnExists := func(table, column string) bool {
@@ -109,6 +110,32 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 		_, err := pg.Pool.Exec(ctx, `INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
 			VALUES ($1, 'order', $2, $3, '{"version": 1}')`, uuid.New(), orderID, eventType)
 		return err
+	}
+
+	// 000008: relay bookkeeping columns. Down drops them and keeps the rows; up restores them with defaults.
+	stepTo(8)
+	relayRow := uuid.New()
+	if _, err := pg.Pool.Exec(ctx, `INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload, attempts, last_error)
+		VALUES ($1, 'test', $2, 'x', '{}', 2, 'boom')`, relayRow, uuid.New()); err != nil {
+		t.Fatalf("insert relay row: %v", err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `UPDATE outbox_events SET attempts = -1 WHERE id = $1`, relayRow); err == nil {
+		t.Fatal("negative attempts must violate chk_outbox_events_attempts")
+	}
+	stepTo(7)
+	if columnExists("outbox_events", "attempts") || columnExists("outbox_events", "last_error") ||
+		indexExists("idx_outbox_events_published_at") {
+		t.Fatal("000008 down must drop attempts, last_error and idx_outbox_events_published_at")
+	}
+	stepTo(8)
+	var attempts int
+	var lastError *string
+	if err := pg.Pool.QueryRow(ctx, `SELECT attempts, last_error FROM outbox_events WHERE id = $1`, relayRow).
+		Scan(&attempts, &lastError); err != nil || attempts != 0 || lastError != nil {
+		t.Fatalf("000008 re-apply must keep the row with default bookkeeping: %d %v %v", attempts, lastError, err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `DELETE FROM outbox_events WHERE id = $1`, relayRow); err != nil {
+		t.Fatal(err)
 	}
 
 	// 000007: one event per type per order, object payloads. Down keeps the outbox rows and lifts both rules.
@@ -236,7 +263,7 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	stepTo(latest)
 	if !columnExists("orders", "pay_before") || !columnExists("orders", "checkout_key") ||
 		!columnExists("orders", "paid_at") || !tableExists("processed_webhooks") || !tableExists("stock_discrepancies") ||
-		!indexExists("uq_outbox_events_order_event") {
+		!indexExists("uq_outbox_events_order_event") || !columnExists("outbox_events", "attempts") {
 		t.Fatal("latest schema must contain pay_before, checkout_key, paid_at, processed_webhooks, stock_discrepancies and the outbox rules")
 	}
 	if v, dirty, err := m.Version(); err != nil || dirty || v != latest {

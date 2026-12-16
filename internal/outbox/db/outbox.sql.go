@@ -7,9 +7,79 @@ package outboxdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const claimUnpublishedEvents = `-- name: ClaimUnpublishedEvents :many
+SELECT id, event_type, payload, created_at, attempts
+FROM outbox_events
+WHERE published_at IS NULL
+ORDER BY created_at, id
+LIMIT $1
+FOR UPDATE SKIP LOCKED
+`
+
+type ClaimUnpublishedEventsRow struct {
+	ID        uuid.UUID
+	EventType string
+	Payload   []byte
+	CreatedAt time.Time
+	Attempts  int32
+}
+
+// Locks up to batch_limit unpublished rows, oldest first. Rows locked by another relay are skipped, so
+// parallel relays never claim the same row.
+func (q *Queries) ClaimUnpublishedEvents(ctx context.Context, batchLimit int32) ([]ClaimUnpublishedEventsRow, error) {
+	rows, err := q.db.Query(ctx, claimUnpublishedEvents, batchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimUnpublishedEventsRow{}
+	for rows.Next() {
+		var i ClaimUnpublishedEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventType,
+			&i.Payload,
+			&i.CreatedAt,
+			&i.Attempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deletePublishedBefore = `-- name: DeletePublishedBefore :execrows
+DELETE FROM outbox_events
+WHERE id IN (
+    SELECT o.id FROM outbox_events o
+    WHERE o.published_at < $1::timestamptz
+    ORDER BY o.published_at
+    LIMIT $2::int
+)
+`
+
+type DeletePublishedBeforeParams struct {
+	PublishedBefore time.Time
+	BatchLimit      int32
+}
+
+func (q *Queries) DeletePublishedBefore(ctx context.Context, arg DeletePublishedBeforeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePublishedBefore, arg.PublishedBefore, arg.BatchLimit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
 
 const insertOutboxEvent = `-- name: InsertOutboxEvent :exec
 INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
@@ -32,5 +102,56 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 		arg.EventType,
 		arg.Payload,
 	)
+	return err
+}
+
+const markEventsPublished = `-- name: MarkEventsPublished :execrows
+UPDATE outbox_events
+SET published_at = now()
+WHERE id = ANY($1::uuid[])
+  AND published_at IS NULL
+`
+
+func (q *Queries) MarkEventsPublished(ctx context.Context, ids []uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markEventsPublished, ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const outboxBacklog = `-- name: OutboxBacklog :one
+SELECT count(*)::bigint AS pending,
+       COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0)::float8 AS oldest_age_seconds
+FROM outbox_events
+WHERE published_at IS NULL
+`
+
+type OutboxBacklogRow struct {
+	Pending          int64
+	OldestAgeSeconds float64
+}
+
+func (q *Queries) OutboxBacklog(ctx context.Context) (OutboxBacklogRow, error) {
+	row := q.db.QueryRow(ctx, outboxBacklog)
+	var i OutboxBacklogRow
+	err := row.Scan(&i.Pending, &i.OldestAgeSeconds)
+	return i, err
+}
+
+const recordPublishFailure = `-- name: RecordPublishFailure :exec
+UPDATE outbox_events
+SET attempts = attempts + 1,
+    last_error = $1
+WHERE id = $2
+`
+
+type RecordPublishFailureParams struct {
+	LastError pgtype.Text
+	ID        uuid.UUID
+}
+
+func (q *Queries) RecordPublishFailure(ctx context.Context, arg RecordPublishFailureParams) error {
+	_, err := q.db.Exec(ctx, recordPublishFailure, arg.LastError, arg.ID)
 	return err
 }
