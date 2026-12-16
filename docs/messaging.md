@@ -61,6 +61,40 @@ Body JSON (envelope), `content-type: application/json`, `delivery_mode: persiste
 | Consume | Channel sendiri per consumer, `basic.qos(prefetch=20)`, manual ack. Handler `nil` → `Ack`; error → `Nack(requeue=false)` → DLQ; dihentikan saat shutdown → `Nack(requeue=true)`. Subscribe ulang otomatis setelah reconnect. |
 | Rahasia | URL AMQP (berisi kredensial) tidak pernah dicatat; error dial disanitasi. |
 
+## Relay outbox (W4-03)
+
+Event tidak pernah diterbitkan langsung dari handler. Checkout, webhook dan sweeper menulis ke `outbox_events` di
+transaksinya ([events.md](events.md)); relay di `cmd/worker` (`internal/outbox/relay.go`) yang mengirimnya.
+
+```mermaid
+sequenceDiagram
+    participant R as Relay (worker)
+    participant PG as PostgreSQL
+    participant MQ as RabbitMQ
+    loop tiap OUTBOX_POLL_INTERVAL (500 ms), langsung lagi setelah batch penuh
+        R->>PG: BEGIN; SELECT … WHERE published_at IS NULL ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+        loop tiap baris
+            R->>MQ: publish (exchange orders, routing key = event_type, message_id = outbox id)
+            MQ-->>R: confirm (ack)
+        end
+        R->>PG: UPDATE published_at = now() untuk yang di-confirm; COMMIT
+    end
+```
+
+| Aspek | Perilaku |
+|---|---|
+| Paralel | Beberapa relay (beberapa worker) aman: `SKIP LOCKED` membuat setiap baris diklaim satu relay saja. Diuji: 2 relay, 500 event → tepat 500 pesan. |
+| Gagal publish | Publish pertama yang gagal menghentikan batch. Barisnya dapat `attempts + 1` dan `last_error`; baris itu dan sisanya tetap tertunda untuk polling berikutnya. |
+| Broker mati | Selama klien terputus, relay tidak mengklaim apa pun (tidak memegang lock). Commit di checkout/webhook tetap jalan; backlog terkirim setelah broker kembali (diuji: mati 30 s). |
+| Shutdown | Baris yang sudah di-confirm tetap ditandai terkirim; baris yang terpotong tidak dihitung gagal. |
+| Jaminan | **At-least-once.** Kalau relay mati setelah confirm dan sebelum commit, baris itu dikirim ulang. Consumer deduplikasi per `message_id`. |
+| Metrik | Log `outbox backlog` tiap 30 s (`pending`, `oldest_age`, `published`, `broker_connected`); `WARN outbox backlog is not draining` bila baris tertua > 1 menit. |
+| Retensi | Baris terkirim > `OUTBOX_RETENTION` (7 hari) dihapus per 1.000 baris tiap `OUTBOX_CLEANUP_INTERVAL`. |
+
+Batch dibatasi 100 baris dan publish berhenti pada kegagalan pertama, sehingga transaksi yang memegang lock baris
+tetap pendek. `LISTEN/NOTIFY` (opsional di Linear) tidak dipakai: polling 500 ms sudah memenuhi target < 1 s
+(terukur ≈ 0,4–0,5 s), tanpa koneksi PostgreSQL khusus yang harus dijaga.
+
 ## Menjalankan dan memeriksa
 
 ```sh
@@ -68,4 +102,9 @@ make compose-up      # termasuk RabbitMQ; management UI http://localhost:15672 (
 make run-worker      # mendeklarasikan topologi, consumer diagnostics.ping
 make mq-ping         # "published and confirmed <id> …"; log worker: "diagnostics ping consumed" message_id=<id>
 docker restart warticket-rabbitmq   # API & worker mencatat "rabbitmq connection lost" lalu "rabbitmq connected"
+
+# Jalur outbox → relay → RabbitMQ → consumer, tanpa checkout:
+make psql   # lalu: INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
+            #       VALUES (gen_random_uuid(), 'diagnostics', gen_random_uuid(), 'diagnostics.ping', '{"version": 1}');
+            # worker: "diagnostics ping consumed" message_id=<id baris>; published_at terisi
 ```

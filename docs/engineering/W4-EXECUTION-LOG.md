@@ -8,8 +8,8 @@ Catatan eksekusi milestone W4 (`RIZ-27` … `RIZ-33`). Diperbarui setiap issue s
 | Issue | Judul | Status |
 |---|---|---|
 | RIZ-27 | W4-01 Setup RabbitMQ: exchange & queue | ✅ Done (PR #23, merge `5a438a9`) |
-| RIZ-28 | W4-02 Outbox pattern | 🟡 In Progress |
-| RIZ-29 | W4-03 Outbox relay | ⬜ Backlog |
+| RIZ-28 | W4-02 Outbox pattern | ✅ Done (PR #24, merge `78c7ce6`) |
+| RIZ-29 | W4-03 Outbox relay | 🟡 In Progress |
 | RIZ-30 | W4-04 Consumer e-tiket + email | ⬜ Backlog |
 | RIZ-31 | W4-05 Consumer rekap penjualan | ⬜ Backlog |
 | RIZ-32 | W4-06 Retry backoff & DLQ | ⬜ Backlog |
@@ -71,7 +71,7 @@ Catatan eksekusi milestone W4 (`RIZ-27` … `RIZ-33`). Diperbarui setiap issue s
 ## RIZ-28 — W4-02 Outbox pattern: event di transaksi yang sama dengan order
 
 - **Branch:** `rizqsyafriano/riz-28-w4-02-outbox-pattern-tulis-event-di` (dari `main` `5a438a9`)
-- **Linear:** Backlog → In Progress (2026-12-16)
+- **Linear:** Backlog → In Progress → Done (2026-12-16), PR #24 di-merge squash `78c7ce6` (tree = head PR `45c7d9d`)
 - **Migrasi:** `000007_outbox_order_events` (unique index event order per tipe, CHECK payload objek)
 - **Dokumen:** [`docs/events.md`](../events.md), `docs/database-schema.md` §11
 
@@ -107,3 +107,47 @@ Catatan eksekusi milestone W4 (`RIZ-27` … `RIZ-33`). Diperbarui setiap issue s
 | `outbox.Add` menelan unique violation (`return nil`) | `TestIntegrationOutboxRefusesSecondOrderEventOfSameType` |
 
 Kedua file dikembalikan byte-identik (`cmp`).
+
+---
+
+## RIZ-29 — W4-03 Outbox relay: kirim event dari Postgres ke RabbitMQ
+
+- **Branch:** `rizqsyafriano/riz-29-w4-03-outbox-relay-kirim-event-dari` (dari `main` `78c7ce6`)
+- **Linear:** Backlog → In Progress (2026-12-16)
+- **Migrasi:** `000008_outbox_relay` (`attempts`, `last_error`, index `published_at`)
+- **Dokumen:** `docs/messaging.md` § Relay outbox, ADR-003 §4.1 (polling vs CDC), `docs/database-schema.md` §12
+
+### File
+
+| File | Keterangan |
+|---|---|
+| `internal/outbox/relay.go` | `Relay` (`Run`, `RelayOnce`, `Cleanup`, `Backlog`), `Publisher`, `RelayConfig` |
+| `internal/outbox/queries/outbox.sql`, `internal/outbox/db/**` | `ClaimUnpublishedEvents` (`SKIP LOCKED`), `MarkEventsPublished`, `RecordPublishFailure`, `OutboxBacklog`, `DeletePublishedBefore` |
+| `internal/*/db/models.go` | Regenerasi sqlc: hanya `OutboxEvent.Attempts` dan `LastError` (7 paket) |
+| `internal/platform/config/*` | `OUTBOX_POLL_INTERVAL`, `OUTBOX_BATCH_SIZE`, `OUTBOX_PUBLISH_TIMEOUT`, `OUTBOX_RETENTION`, `OUTBOX_CLEANUP_INTERVAL` |
+| `internal/app/app.go` | Worker menjalankan relay bila RabbitMQ dikonfigurasi |
+| `internal/outbox/relay_integration_test.go`, `outbox_test.go` | 10 integration test (PostgreSQL + RabbitMQ asli) dan unit test |
+
+### Verifikasi manual (dev)
+
+Migrasi `000008` diterapkan (up saja). `bin/worker` → `outbox relay started`. Baris `diagnostics.ping` di-commit
+lewat `psql` → worker `diagnostics ping consumed message_id=43cc87f9…` (ID baris yang sama), `published_at -
+created_at` = 368 ms, `attempts` 0. SIGTERM → `outbox relay stopped gracefully published=1`. Log tanpa kredensial.
+
+### Temuan dari mutation test
+
+Mutasi "hapus `FOR UPDATE SKIP LOCKED`" membuat `TestIntegrationTwoRelaysPublishEveryEventExactlyOnce` gagal
+(1.000 pesan untuk 500 event, terdeteksi). Tetapi `TestIntegrationRelaySkipsRowsLockedByAnotherRelay` **menggantung**
+sampai batas 10 menit `go test`: `UPDATE published_at` menunggu lock yang dipegang test, dan konteks bookkeeping
+(`context.WithoutCancel`) tidak punya batas waktu. Ini juga kelemahan produksi: statement yang macet (lock,
+koneksi mati) bisa menahan relay dan shutdown worker. Perbaikan: transaksi relay ditulis manual dengan batas
+10 s per statement (begin, claim, update, commit, rollback), tetap tidak ikut shutdown. Setelah perbaikan mutasi
+yang sama gagal dalam 10 s (`mark outbox rows published: timeout`).
+
+| Mutasi | Test yang gagal |
+|---|---|
+| Tanpa `FOR UPDATE SKIP LOCKED` | `TestIntegrationTwoRelaysPublishEveryEventExactlyOnce` (1.000 pesan), `TestIntegrationRelaySkipsRowsLockedByAnotherRelay` (timeout 10 s) |
+| Kegagalan dicatat ke baris yang salah | `TestIntegrationRelayRecordsFailureAndRetries` |
+
+File dikembalikan byte-identik (`cmp`). Percobaan mutasi kedua pertama kali tidak ter-compile (import tak terpakai)
+dan tidak dihitung; diulang dengan mutasi yang ter-compile.
