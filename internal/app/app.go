@@ -18,6 +18,7 @@ import (
 
 	"github.com/rizzsv/warticket-flashsale/internal/auth"
 	"github.com/rizzsv/warticket-flashsale/internal/catalog"
+	"github.com/rizzsv/warticket-flashsale/internal/dlq"
 	"github.com/rizzsv/warticket-flashsale/internal/messaging"
 	"github.com/rizzsv/warticket-flashsale/internal/order"
 	"github.com/rizzsv/warticket-flashsale/internal/order/payment"
@@ -49,7 +50,9 @@ type Deps struct {
 
 // NewMQClient returns the RabbitMQ client for cfg, declaring the application topology on every connect.
 func NewMQClient(cfg config.Config, log *slog.Logger) (*mq.Client, error) {
-	return mq.New(mq.Config{URL: cfg.AMQPURL, Exchange: messaging.ExchangeOrders}, messaging.Topology(), log)
+	return mq.New(mq.Config{
+		URL: cfg.AMQPURL, Exchange: messaging.ExchangeOrders, Retry: messaging.RetryPolicy(cfg.MQRetryDelays),
+	}, messaging.Topology(cfg.MQRetryDelays), log)
 }
 
 // NewAPI builds the HTTP API router. Before returning it restores missing Redis stock keys from PostgreSQL and
@@ -129,6 +132,11 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 		orderHandler.RegisterRoutes(r, requireAuth, idem.Handler)
 		ticket.NewHandler(ticket.NewReader(d.Pool), log).RegisterRoutes(r, requireAuth)
 		report.NewHandler(report.NewStore(d.Pool), log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
+		var broker dlq.Broker // W4-06: a nil *mq.Client must stay a nil interface
+		if d.MQ != nil {
+			broker = d.MQ
+		}
+		dlq.NewHandler(broker, log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
 		webhookHandler.RegisterRoutes(r)
 	}), nil
 }
