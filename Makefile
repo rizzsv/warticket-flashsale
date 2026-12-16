@@ -32,7 +32,7 @@ while IFS= read -r line || [ -n "$$line" ]; do \
 done < "$(ENV_FILE)"
 endef
 
-.PHONY: help run run-worker run-paysim build test cover test-integration test-e2e lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
+.PHONY: help run run-worker run-paysim mq-ping build test cover test-integration test-e2e lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
 
 help: ## Show available Make targets
 	@sh -c 'awk '\''BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?## / { printf "  %-18s %s\n", $$1, $$2 }'\'' $(MAKEFILE_LIST)'
@@ -43,6 +43,9 @@ run: ## Run the HTTP API server locally (loads .env or .env.example)
 run-worker: ## Run the background worker (reservation sweeper) locally
 	@$(LOAD_ENV); go run ./cmd/worker
 
+mq-ping: ## Publish one confirmed test message to RabbitMQ; the worker logs "diagnostics ping consumed"
+	@$(LOAD_ENV); go run ./cmd/mqping
+
 run-paysim: ## Run the payment gateway simulator locally (loads .env or .env.example)
 	@$(LOAD_ENV); go run ./cmd/paysim
 
@@ -50,6 +53,7 @@ build: ## Build project binaries into bin/
 	go build -o bin/api$(BIN_EXT) ./cmd/api
 	@if [ -f cmd/worker/main.go ]; then go build -o bin/worker$(BIN_EXT) ./cmd/worker; fi
 	go build -o bin/paysim$(BIN_EXT) ./cmd/paysim
+	go build -o bin/mqping$(BIN_EXT) ./cmd/mqping
 
 test: ## Run unit tests with race detector and write coverage.out
 	$(RACE_ENV) go test -race -coverprofile=coverage.out ./...
@@ -79,7 +83,7 @@ tidy: ## Clean up go.mod and go.sum
 sqlc: ## Generate type-safe SQL code using sqlc (v1.31.1)
 	sqlc generate
 
-compose-up: ## Start local dev Postgres, Redis and the payment simulator and wait until healthy
+compose-up: ## Start local dev Postgres, Redis, RabbitMQ and the payment simulator and wait until healthy
 	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) up -d --wait
 
 compose-down: ## Stop local dev containers (preserves persistent volumes)

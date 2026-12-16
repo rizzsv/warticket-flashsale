@@ -35,6 +35,30 @@ services:
     networks:
       - warticket_dev
 
+  # RabbitMQ (W4-01, ADR-003). Topology (exchanges, queues, DLQs) is declared by the API and the worker on
+  # connect. The fixed hostname keeps the node name, and with it the data in the volume, across recreation.
+  rabbitmq:
+    image: rabbitmq:3.13.7-management-alpine
+    container_name: warticket-rabbitmq
+    hostname: warticket-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-warticket}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-warticket}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks:
+      - warticket_dev
+
   # Payment gateway simulator (W3-03). Webhooks go to the API running on the host (`make run`), so the
   # API must advertise PAYMENT_CALLBACK_URL=http://host.docker.internal:8082/v1/webhooks/payment.
   paysim:
@@ -68,6 +92,7 @@ services:
 
 volumes:
   postgres_data:
+  rabbitmq_data:
 
 networks:
   warticket_dev:
