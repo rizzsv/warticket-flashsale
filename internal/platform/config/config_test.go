@@ -41,6 +41,11 @@ func TestParse(t *testing.T) {
 				if cfg.ReconcileInterval != time.Minute {
 					t.Errorf("expected ReconcileInterval 1m (W3-05: missing key restored within a minute), got %s", cfg.ReconcileInterval)
 				}
+				if cfg.OutboxPollInterval != 500*time.Millisecond || cfg.OutboxBatchSize != 100 ||
+					cfg.OutboxPublishTimeout != 5*time.Second || cfg.OutboxRetention != 7*24*time.Hour ||
+					cfg.OutboxCleanupInterval != time.Hour {
+					t.Errorf("unexpected outbox relay defaults (W4-03: 500ms poll, batch 100, 7 days retention): %+v", cfg)
+				}
 				if cfg.SweeperInterval != 5*time.Second {
 					t.Errorf("expected SweeperInterval 5s, got %s", cfg.SweeperInterval)
 				}
@@ -225,6 +230,54 @@ func TestParse(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "SWEEPER_INTERVAL",
+		},
+		{
+			name: "invalid OUTBOX_POLL_INTERVAL 0s",
+			mutate: func(m map[string]string) {
+				m["OUTBOX_POLL_INTERVAL"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "OUTBOX_POLL_INTERVAL",
+		},
+		{
+			name: "invalid OUTBOX_PUBLISH_TIMEOUT -1s",
+			mutate: func(m map[string]string) {
+				m["OUTBOX_PUBLISH_TIMEOUT"] = "-1s"
+			},
+			wantErr:     true,
+			errContains: "OUTBOX_PUBLISH_TIMEOUT",
+		},
+		{
+			name: "invalid OUTBOX_RETENTION 0s",
+			mutate: func(m map[string]string) {
+				m["OUTBOX_RETENTION"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "OUTBOX_RETENTION",
+		},
+		{
+			name: "invalid OUTBOX_CLEANUP_INTERVAL 0s",
+			mutate: func(m map[string]string) {
+				m["OUTBOX_CLEANUP_INTERVAL"] = "0s"
+			},
+			wantErr:     true,
+			errContains: "OUTBOX_CLEANUP_INTERVAL",
+		},
+		{
+			name: "invalid OUTBOX_BATCH_SIZE 0",
+			mutate: func(m map[string]string) {
+				m["OUTBOX_BATCH_SIZE"] = "0"
+			},
+			wantErr:     true,
+			errContains: "OUTBOX_BATCH_SIZE",
+		},
+		{
+			name: "invalid OUTBOX_BATCH_SIZE 1001",
+			mutate: func(m map[string]string) {
+				m["OUTBOX_BATCH_SIZE"] = "1001"
+			},
+			wantErr:     true,
+			errContains: "OUTBOX_BATCH_SIZE",
 		},
 		{
 			name: "invalid RECONCILE_INTERVAL non-positive",

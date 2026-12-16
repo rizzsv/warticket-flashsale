@@ -54,6 +54,14 @@ type Config struct {
 
 	// ReconcileInterval is how often the worker reconciles Redis stock with PostgreSQL (W3-05).
 	ReconcileInterval time.Duration `env:"RECONCILE_INTERVAL" envDefault:"1m"`
+
+	// Outbox relay in the worker (W4-03): poll interval, rows per transaction, per-message confirm timeout,
+	// how long published rows are kept, and how often they are cleaned up.
+	OutboxPollInterval    time.Duration `env:"OUTBOX_POLL_INTERVAL" envDefault:"500ms"`
+	OutboxBatchSize       int32         `env:"OUTBOX_BATCH_SIZE" envDefault:"100"`
+	OutboxPublishTimeout  time.Duration `env:"OUTBOX_PUBLISH_TIMEOUT" envDefault:"5s"`
+	OutboxRetention       time.Duration `env:"OUTBOX_RETENTION" envDefault:"168h"`
+	OutboxCleanupInterval time.Duration `env:"OUTBOX_CLEANUP_INTERVAL" envDefault:"1h"`
 }
 
 // Load parses configuration from the OS environment and validates all values.
@@ -113,6 +121,17 @@ func (c Config) validate() error {
 	}
 	if c.ReconcileInterval <= 0 {
 		errs = append(errs, fmt.Errorf("RECONCILE_INTERVAL must be positive, got %s", c.ReconcileInterval))
+	}
+	for name, d := range map[string]time.Duration{
+		"OUTBOX_POLL_INTERVAL": c.OutboxPollInterval, "OUTBOX_PUBLISH_TIMEOUT": c.OutboxPublishTimeout,
+		"OUTBOX_RETENTION": c.OutboxRetention, "OUTBOX_CLEANUP_INTERVAL": c.OutboxCleanupInterval,
+	} {
+		if d <= 0 {
+			errs = append(errs, fmt.Errorf("%s must be positive, got %s", name, d))
+		}
+	}
+	if c.OutboxBatchSize < 1 || c.OutboxBatchSize > 1000 {
+		errs = append(errs, fmt.Errorf("OUTBOX_BATCH_SIZE must be between 1 and 1000, got %d", c.OutboxBatchSize))
 	}
 	if c.OrderPaymentTTL <= 0 {
 		errs = append(errs, fmt.Errorf("ORDER_PAYMENT_TTL must be positive, got %s", c.OrderPaymentTTL))

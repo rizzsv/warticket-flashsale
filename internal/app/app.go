@@ -20,6 +20,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/messaging"
 	"github.com/rizzsv/warticket-flashsale/internal/order"
 	"github.com/rizzsv/warticket-flashsale/internal/order/payment"
+	"github.com/rizzsv/warticket-flashsale/internal/outbox"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/httpserver"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/idempotency"
@@ -127,8 +128,9 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 	}), nil
 }
 
-// RunWorker runs the expired reservation sweeper, the expired order sweeper, idempotency key cleanup and Redis
-// stock reconciliation until ctx ends or the reservation sweeper fails; it then stops the others and waits.
+// RunWorker runs the expired reservation sweeper, the expired order sweeper, idempotency key cleanup, Redis
+// stock reconciliation and, when d.MQ is set, the outbox relay and the RabbitMQ consumers, until ctx ends or the
+// reservation sweeper fails; it then stops the others and waits.
 func RunWorker(ctx context.Context, d Deps) error {
 	cfg, log := d.Config, d.Log
 
@@ -156,7 +158,16 @@ func RunWorker(ctx context.Context, d Deps) error {
 
 	var wg sync.WaitGroup
 	if d.MQ != nil {
-		wg.Add(1)
+		// W4-03: publish committed outbox rows to RabbitMQ.
+		relay := outbox.NewRelay(d.Pool, d.MQ, outbox.RelayConfig{
+			PollInterval: cfg.OutboxPollInterval, BatchSize: cfg.OutboxBatchSize, PublishTimeout: cfg.OutboxPublishTimeout,
+			Retention: cfg.OutboxRetention, CleanupInterval: cfg.OutboxCleanupInterval,
+		}, log)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			relay.Run(ctx)
+		}()
 		go func() {
 			defer wg.Done()
 			d.MQ.Consume(ctx, messaging.QueueDiagnosticsPing, func(_ context.Context, m mq.Delivery) error {
