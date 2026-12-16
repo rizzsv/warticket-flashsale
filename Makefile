@@ -32,7 +32,7 @@ while IFS= read -r line || [ -n "$$line" ]; do \
 done < "$(ENV_FILE)"
 endef
 
-.PHONY: help run run-worker run-paysim mq-ping build test cover test-integration test-e2e lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
+.PHONY: help run run-worker run-paysim mq-ping verify-summary build test cover test-integration test-e2e lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
 
 help: ## Show available Make targets
 	@sh -c 'awk '\''BEGIN {FS = ":.*##"; printf "\nUsage:\n  make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?## / { printf "  %-18s %s\n", $$1, $$2 }'\'' $(MAKEFILE_LIST)'
@@ -42,6 +42,9 @@ run: ## Run the HTTP API server locally (loads .env or .env.example)
 
 run-worker: ## Run the background worker (reservation sweeper) locally
 	@$(LOAD_ENV); go run ./cmd/worker
+
+verify-summary: ## Compare the sales read model (sales_summary) with a direct count over PAID orders; exit 1 on mismatch
+	@$(LOAD_ENV); go run ./cmd/verifysummary
 
 mq-ping: ## Publish one confirmed test message to RabbitMQ; the worker logs "diagnostics ping consumed"
 	@$(LOAD_ENV); go run ./cmd/mqping
@@ -54,6 +57,7 @@ build: ## Build project binaries into bin/
 	@if [ -f cmd/worker/main.go ]; then go build -o bin/worker$(BIN_EXT) ./cmd/worker; fi
 	go build -o bin/paysim$(BIN_EXT) ./cmd/paysim
 	go build -o bin/mqping$(BIN_EXT) ./cmd/mqping
+	go build -o bin/verifysummary$(BIN_EXT) ./cmd/verifysummary
 
 test: ## Run unit tests with race detector and write coverage.out
 	$(RACE_ENV) go test -race -coverprofile=coverage.out ./...

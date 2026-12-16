@@ -21,7 +21,13 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
+	"github.com/testcontainers/testcontainers-go/wait"
 )
+
+// containerStartupTimeout bounds how long a test container may take to become ready. The packages of
+// `make test-integration` start their containers at the same time, so a slow machine needs more than the 60 s
+// testcontainers default.
+const containerStartupTimeout = 3 * time.Minute
 
 const (
 	// PostgresImage is pinned to match deploy/docker-compose.dev.yml.
@@ -57,7 +63,13 @@ func StartPostgres(ctx context.Context) (*PostgresEnv, error) {
 		tcpostgres.WithDatabase("warticket_test"),
 		tcpostgres.WithUsername("warticket"),
 		tcpostgres.WithPassword("warticket"),
-		tcpostgres.BasicWaitStrategies(),
+		// Same checks as tcpostgres.BasicWaitStrategies, with a longer deadline: that helper gives each check 60 s,
+		// which `make test-integration` exceeded once every package booted its containers in parallel (W4-05).
+		testcontainers.WithWaitStrategyAndDeadline(containerStartupTimeout,
+			wait.ForLog("database system is ready to accept connections").WithOccurrence(2).
+				WithStartupTimeout(containerStartupTimeout),
+			wait.ForListeningPort("5432/tcp").WithStartupTimeout(containerStartupTimeout),
+		),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("start postgres container: %w", err)
@@ -99,6 +111,7 @@ func StartPostgres(ctx context.Context) (*PostgresEnv, error) {
 func (p *PostgresEnv) TruncateAll(ctx context.Context) error {
 	_, err := p.Pool.Exec(ctx, `
 		TRUNCATE TABLE
+			sales_summary,
 			processed_messages,
 			ticket_emails,
 			tickets,

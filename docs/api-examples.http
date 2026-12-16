@@ -150,3 +150,19 @@ Authorization: Bearer <USER_JWT>
 #      "category_id": "…", "category_name": "VIP Seated", "issued_at": "…", "qr_png_base64": "iVBORw0KGgo…"}
 #   ]
 # }
+
+### W4-05: rekap penjualan per event (Requires Admin JWT)
+GET http://localhost:8082/v1/admin/events/22222222-2222-2222-2222-222222222222/summary
+Authorization: Bearer <ADMIN_JWT>
+
+# 200 OK
+# {
+#   "event_id": "22222222-2222-2222-2222-222222222222",
+#   "event_name": "Jakarta Stadium Flash Concert",
+#   "tickets_sold": 2,
+#   "revenue_idr": 3000000,
+#   "categories": [
+#     {"category_id": "bbbb1111-…", "category_name": "Festival Standing", "tickets_sold": 0, "revenue_idr": 0, "orders_count": 0, "updated_at": null},
+#     {"category_id": "bbbb2222-…", "category_name": "VIP Seated", "tickets_sold": 2, "revenue_idr": 3000000, "orders_count": 1, "updated_at": "2026-12-16T17:15:10Z"}
+#   ]
+# }
