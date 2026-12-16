@@ -63,7 +63,21 @@ func run() error {
 		}
 	}()
 
-	router, err := app.NewAPI(ctx, app.Deps{Config: cfg, Pool: pgPool, Redis: redisClient, Log: log}, webhookSigner)
+	mqClient, err := app.NewMQClient(cfg, log)
+	if err != nil {
+		return err
+	}
+	mqDone := make(chan struct{})
+	go func() {
+		defer close(mqDone)
+		mqClient.Run(ctx) // connects, declares the topology, and reconnects until shutdown
+	}()
+	defer func() {
+		stop()
+		<-mqDone
+	}()
+
+	router, err := app.NewAPI(ctx, app.Deps{Config: cfg, Pool: pgPool, Redis: redisClient, MQ: mqClient, Log: log}, webhookSigner)
 	if err != nil {
 		return err
 	}

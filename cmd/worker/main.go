@@ -57,7 +57,21 @@ func run() error {
 		}
 	}()
 
-	if err := app.RunWorker(ctx, app.Deps{Config: cfg, Pool: pgPool, Redis: redisClient, Log: log}); err != nil {
+	mqClient, err := app.NewMQClient(cfg, log)
+	if err != nil {
+		return err
+	}
+	mqDone := make(chan struct{})
+	go func() {
+		defer close(mqDone)
+		mqClient.Run(ctx) // connects, declares the topology, and reconnects until shutdown
+	}()
+	defer func() {
+		stop()
+		<-mqDone
+	}()
+
+	if err := app.RunWorker(ctx, app.Deps{Config: cfg, Pool: pgPool, Redis: redisClient, MQ: mqClient, Log: log}); err != nil {
 		return err
 	}
 

@@ -17,11 +17,13 @@ import (
 
 	"github.com/rizzsv/warticket-flashsale/internal/auth"
 	"github.com/rizzsv/warticket-flashsale/internal/catalog"
+	"github.com/rizzsv/warticket-flashsale/internal/messaging"
 	"github.com/rizzsv/warticket-flashsale/internal/order"
 	"github.com/rizzsv/warticket-flashsale/internal/order/payment"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/httpserver"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/idempotency"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/mq"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/webhooksig"
@@ -35,7 +37,15 @@ type Deps struct {
 	Config config.Config
 	Pool   *pgxpool.Pool
 	Redis  *goredis.Client
-	Log    *slog.Logger
+	// MQ is the RabbitMQ client. The caller runs MQ.Run for the lifetime of the process; it connects in the
+	// background, so the API serves (checkout never needs the broker) while RabbitMQ is down.
+	MQ  *mq.Client
+	Log *slog.Logger
+}
+
+// NewMQClient returns the RabbitMQ client for cfg, declaring the application topology on every connect.
+func NewMQClient(cfg config.Config, log *slog.Logger) (*mq.Client, error) {
+	return mq.New(mq.Config{URL: cfg.AMQPURL, Exchange: messaging.ExchangeOrders}, messaging.Topology(), log)
 }
 
 // NewAPI builds the HTTP API router. Before returning it restores missing Redis stock keys from PostgreSQL and
@@ -145,6 +155,16 @@ func RunWorker(ctx context.Context, d Deps) error {
 	defer cancel()
 
 	var wg sync.WaitGroup
+	if d.MQ != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d.MQ.Consume(ctx, messaging.QueueDiagnosticsPing, func(_ context.Context, m mq.Delivery) error {
+				log.Info("diagnostics ping consumed", slog.String("message_id", m.MessageID))
+				return nil
+			})
+		}()
+	}
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
