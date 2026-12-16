@@ -11,8 +11,8 @@ Catatan eksekusi milestone W4 (`RIZ-27` … `RIZ-33`). Diperbarui setiap issue s
 | RIZ-28 | W4-02 Outbox pattern | ✅ Done (PR #24, merge `78c7ce6`) |
 | RIZ-29 | W4-03 Outbox relay | ✅ Done (PR #25, merge `9f95261`) |
 | RIZ-30 | W4-04 Consumer e-tiket + email | ✅ Done (PR #26, merge `0917809`) |
-| RIZ-31 | W4-05 Consumer rekap penjualan | 🟡 In Progress |
-| RIZ-32 | W4-06 Retry backoff & DLQ | ⬜ Backlog |
+| RIZ-31 | W4-05 Consumer rekap penjualan | ✅ Done (PR #27, merge `d8fba1c`) |
+| RIZ-32 | W4-06 Retry backoff & DLQ | 🟡 In Progress |
 | RIZ-33 | W4-07 Integration test ketahanan | ⬜ Backlog |
 
 ---
@@ -205,7 +205,7 @@ Semua file dikembalikan byte-identik (`cmp`).
 ## RIZ-31 — W4-05 Consumer rekap penjualan per event
 
 - **Branch:** `rizqsyafriano/riz-31-w4-05-consumer-rekap-penjualan-per` (dari `main` `0917809`)
-- **Linear:** Backlog → In Progress (2026-12-17)
+- **Linear:** Backlog → In Progress → Done (2026-12-17), PR #27 di-merge squash `d8fba1c` (tree = head PR `80f0544`)
 - **Migrasi:** `000010_sales_summary` (+ backfill order `PAID` tanpa event `order.paid`)
 - **Kode:** `internal/report` (consumer, read model, admin handler, Compare), `cmd/verifysummary` (`make verify-summary`)
 
@@ -238,3 +238,47 @@ pengecekan default 60 s (`defaultStartupTimeout`), sedangkan deadline TestMain 5
 yang menyalakan container bersamaan (RIZ-31 menambah satu), Postgres `ticket` siap lebih lambat dari 60 s. Perbaikan
 (test infra lintas milestone, alasan ini): `testutil.StartPostgres` memakai pengecekan yang sama dengan deadline 3 menit
 (`containerStartupTimeout`). Run penuh ulang: 25 paket ok, 0 DATA RACE, `internal/ticket` ok (45 s); e2e ok (42 s).
+
+---
+
+## RIZ-32 — W4-06 Retry dengan exponential backoff, DLQ & replay
+
+- **Branch:** `rizqsyafriano/riz-32-w4-06-retry-dengan-exponential-backoff` (dari `main` `d8fba1c`)
+- **Linear:** Backlog → In Progress (2026-12-17)
+- **Audit awal:** sisa W4 = RIZ-32 (In Progress) dan RIZ-33 (Backlog, diblokir RIZ-32); RIZ-27..31 Done dengan PR
+  ter-merge. Keputusan C2/C3 di matriks dipakai apa adanya.
+- **Kode:** `internal/platform/mq` (`retry.go`, `dlq.go`, publish mandatory + `ErrUnroutable`), `internal/messaging`
+  (antrean delay, `requeue.<queue>`, `RetryPolicy`), `internal/dlq` (endpoint admin), `MQ_RETRY_DELAYS`,
+  sentinel consumer membungkus `mq.ErrPermanent`. Test infra: Mailpit di port host tetap + `Stop`/`Start`.
+
+### Temuan saat implementasi
+
+Publish ke default exchange tanpa `mandatory` di-confirm broker walau antrean tujuan tidak ada: salinan retry/DLQ
+akan dibuang dan pesan asli tetap di-ack, artinya pesan hilang bila antrean delay terhapus manual. Diperbaiki:
+salinan diterbitkan `mandatory`, `basic.return` (datang sebelum ack) dideteksi → `ErrUnroutable` → pesan asli
+`Nack` ke `orders.dlx`. Dibuktikan `TestIntegrationUnroutableRetryFallsBackToTheDeadLetterExchange` (mutasi M7).
+
+### Mutation test
+
+| Mutasi | Test yang gagal |
+|---|---|
+| M1: batas retry diabaikan | `TestDecide`, `TestIntegrationRetriesWithGrowingDelaysThenDeadLetters` (tidak pernah ke DLQ) |
+| M2: delay tidak naik (selalu `Delays[0]`) | `TestDecide`, `TestIntegrationRetriesWithGrowingDelays…` (gap tidak naik) |
+| M3: transisi DLQ dihapus (ack saja) | `TestIntegrationRetriesWithGrowingDelays…`, `TestIntegrationPermanentErrorSkipsRetries` |
+| M4: penjaga run replay dihapus | `TestIntegrationReplayOfAStillFailingMessageDoesNotLoop` (replay 100× pesan yang sama) |
+| M5: replay memberi message id baru | `TestIntegrationPeekThenReplay` |
+| M6: payload rusak tidak permanen | `TestIntegrationPoisonMessageIsDeadLetteredAndOthersFlow` (di-retry 3× dulu) |
+| M7: salinan retry tidak mandatory | `TestIntegrationUnroutableRetryFallsBackToTheDeadLetterExchange` (pesan hilang) |
+
+Semua file dikembalikan byte-identik (`cmp`), cadangan di scratchpad dihapus.
+
+### Gates & verifikasi dev
+
+- `make test` ok; `make test-integration` 26 paket ok, 0 DATA RACE (mq 86.8 %, dlq 95.6 %, messaging 100 %, ticket
+  87.0 %); `make test-e2e` ok; lint 3 tag set bersih; `sqlc diff` bersih; `make build` ok.
+- Skenario kritis diulang 3× (`-count=3 -race`): semua retry/replay mq dan dua test AC ticket lulus.
+- Dev (broker yang sudah ada): API + worker dijalankan dengan `.env.example`; topologi baru terdeklarasi tanpa konflik
+  (12 antrean `*.retry.{5s,30s,2m}`, binding `requeue.*`). `GET /v1/admin/dlq/order.paid.ticket` (admin) → 200
+  `depth 0`; `POST …/replay` → 200 `replayed 0` + log WARN `dead-letter queue replayed` dengan `admin_id`;
+  antrean tak dikenal → 404. Proses dihentikan SIGTERM; 0 ERROR, 0 kredensial di log. Mailpit dev tidak dimatikan
+  (skenario Mailpit mati dibuktikan di Testcontainers).

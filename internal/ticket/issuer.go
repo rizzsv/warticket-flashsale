@@ -40,8 +40,9 @@ const (
 )
 
 // ErrOrderNotPaid means an order.paid message names an order that is missing or not PAID. Retrying will not
-// help: with decision C5 this indicates a bug, so the message goes to the dead-letter queue.
-var ErrOrderNotPaid = errors.New("order is not paid")
+// help: with decision C5 this indicates a bug, so it wraps mq.ErrPermanent and the message goes to the
+// dead-letter queue without retries (W4-06).
+var ErrOrderNotPaid = fmt.Errorf("order is not paid: %w", mq.ErrPermanent)
 
 // DB is what the consumers need from PostgreSQL; *pgxpool.Pool implements it.
 type DB interface {

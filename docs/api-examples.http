@@ -166,3 +166,27 @@ Authorization: Bearer <ADMIN_JWT>
 #     {"category_id": "bbbb2222-…", "category_name": "VIP Seated", "tickets_sold": 2, "revenue_idr": 3000000, "orders_count": 1, "updated_at": "2026-12-16T17:15:10Z"}
 #   ]
 # }
+
+### W4-06: lihat isi DLQ tanpa menghapus (Requires Admin JWT)
+GET http://localhost:8082/v1/admin/dlq/order.paid.ticket?limit=20
+Authorization: Bearer <ADMIN_JWT>
+
+# 200 OK
+# {
+#   "queue": "order.paid.ticket",
+#   "dead_letter_queue": "order.paid.ticket.dlq",
+#   "depth": 1,
+#   "messages": [
+#     {"message_id": "6f0c…", "type": "order.paid", "dead_letter_reason": "retries-exhausted",
+#      "last_error": "send ticket email: dial tcp 127.0.0.1:1025: connect: connection refused",
+#      "retry_count": 3, "replay_count": 0, "dead_lettered_at": "2026-12-17T03:12:09.51Z", "body": {"id": "6f0c…", "type": "order.paid", "payload": {…}}}
+#   ]
+# }
+# 404 UNKNOWN_QUEUE bila {queue} bukan antrean kerja; 503 BROKER_UNAVAILABLE bila RabbitMQ tidak terhubung.
+
+### W4-06: replay DLQ ke antrean asal (Requires Admin JWT)
+POST http://localhost:8082/v1/admin/dlq/order.paid.ticket/replay?limit=100
+Authorization: Bearer <ADMIN_JWT>
+
+# 200 OK
+# {"queue": "order.paid.ticket", "replay_id": "b1e2…", "replayed": 1, "remaining": 0}

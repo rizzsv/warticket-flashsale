@@ -178,7 +178,7 @@ func TestIntegrationHundredPaidOrdersThroughThePipelineMatchTheOrders(t *testing
 	}
 
 	client, err := mq.New(mq.Config{URL: broker.URL, Exchange: messaging.ExchangeOrders, MinBackoff: 50 * time.Millisecond,
-		MaxBackoff: time.Second}, messaging.Topology(), quiet())
+		MaxBackoff: time.Second}, messaging.Topology(messaging.DefaultRetryDelays), quiet())
 	if err != nil {
 		t.Fatal(err)
 	}

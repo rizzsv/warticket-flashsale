@@ -50,6 +50,10 @@ func TestParse(t *testing.T) {
 					cfg.SMTPTLSPolicy != "opportunistic" || cfg.SMTPTimeout != 10*time.Second || cfg.TicketEmailLease != 2*time.Minute {
 					t.Errorf("unexpected SMTP defaults (W4-04: Mailpit on localhost:1025): %+v", cfg)
 				}
+				if len(cfg.MQRetryDelays) != 3 || cfg.MQRetryDelays[0] != 5*time.Second || cfg.MQRetryDelays[1] != 30*time.Second ||
+					cfg.MQRetryDelays[2] != 2*time.Minute {
+					t.Errorf("unexpected MQ_RETRY_DELAYS default (W4-06: 5s, 30s, 2m), got %v", cfg.MQRetryDelays)
+				}
 				if cfg.SweeperInterval != 5*time.Second {
 					t.Errorf("expected SweeperInterval 5s, got %s", cfg.SweeperInterval)
 				}
@@ -266,6 +270,70 @@ func TestParse(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "OUTBOX_CLEANUP_INTERVAL",
+		},
+		{
+			name: "MQ_RETRY_DELAYS not increasing",
+			mutate: func(m map[string]string) {
+				m["MQ_RETRY_DELAYS"] = "5s,5s"
+			},
+			wantErr:     true,
+			errContains: "MQ_RETRY_DELAYS",
+		},
+		{
+			name: "MQ_RETRY_DELAYS too short",
+			mutate: func(m map[string]string) {
+				m["MQ_RETRY_DELAYS"] = "50ms"
+			},
+			wantErr:     true,
+			errContains: "MQ_RETRY_DELAYS",
+		},
+		{
+			name: "MQ_RETRY_DELAYS too long",
+			mutate: func(m map[string]string) {
+				m["MQ_RETRY_DELAYS"] = "5s,2h"
+			},
+			wantErr:     true,
+			errContains: "MQ_RETRY_DELAYS",
+		},
+		{
+			name: "MQ_RETRY_DELAYS too many",
+			mutate: func(m map[string]string) {
+				m["MQ_RETRY_DELAYS"] = "1s,2s,3s,4s,5s,6s"
+			},
+			wantErr:     true,
+			errContains: "MQ_RETRY_DELAYS",
+		},
+		{
+			name: "empty MQ_RETRY_DELAYS means the default",
+			mutate: func(m map[string]string) {
+				m["MQ_RETRY_DELAYS"] = ""
+			},
+			assertCfg: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if len(cfg.MQRetryDelays) != 3 {
+					t.Errorf("MQRetryDelays = %v, want the 3 defaults", cfg.MQRetryDelays)
+				}
+			},
+		},
+		{
+			name: "MQ_RETRY_DELAYS not a duration",
+			mutate: func(m map[string]string) {
+				m["MQ_RETRY_DELAYS"] = "5s,soon"
+			},
+			wantErr:     true,
+			errContains: "MQRetryDelays", // the env library names the field
+		},
+		{
+			name: "custom MQ_RETRY_DELAYS",
+			mutate: func(m map[string]string) {
+				m["MQ_RETRY_DELAYS"] = "250ms,1s"
+			},
+			assertCfg: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if len(cfg.MQRetryDelays) != 2 || cfg.MQRetryDelays[0] != 250*time.Millisecond || cfg.MQRetryDelays[1] != time.Second {
+					t.Errorf("MQRetryDelays = %v", cfg.MQRetryDelays)
+				}
+			},
 		},
 		{
 			name: "invalid OUTBOX_BATCH_SIZE 0",

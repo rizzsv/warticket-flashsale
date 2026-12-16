@@ -72,7 +72,18 @@ type Config struct {
 	SMTPTLSPolicy    string        `env:"SMTP_TLS_POLICY" envDefault:"opportunistic"`
 	SMTPTimeout      time.Duration `env:"SMTP_TIMEOUT" envDefault:"10s"`
 	TicketEmailLease time.Duration `env:"TICKET_EMAIL_LEASE" envDefault:"2m"`
+
+	// MQRetryDelays are the waits before each retry of a failed message (W4-06): 1 to 5 increasing delays between
+	// 100ms and 1h. A message is handled at most len+1 times, then dead-lettered. Changing them declares new
+	// delay queues (their names carry the delay); messages still waiting in the old ones are delivered as usual.
+	MQRetryDelays []time.Duration `env:"MQ_RETRY_DELAYS" envSeparator:"," envDefault:"5s,30s,2m"`
 }
+
+const (
+	maxRetryDelays = 5
+	minRetryDelay  = 100 * time.Millisecond
+	maxRetryDelay  = time.Hour
+)
 
 // Load parses configuration from the OS environment and validates all values.
 func Load() (Config, error) {
@@ -100,6 +111,21 @@ func Parse(environ map[string]string) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func validateRetryDelays(delays []time.Duration) error {
+	if len(delays) < 1 || len(delays) > maxRetryDelays {
+		return fmt.Errorf("MQ_RETRY_DELAYS must list 1 to %d delays, got %d", maxRetryDelays, len(delays))
+	}
+	for i, d := range delays {
+		if d < minRetryDelay || d > maxRetryDelay {
+			return fmt.Errorf("MQ_RETRY_DELAYS must be between %s and %s, got %s", minRetryDelay, maxRetryDelay, d)
+		}
+		if i > 0 && d <= delays[i-1] {
+			return fmt.Errorf("MQ_RETRY_DELAYS must increase, got %s after %s", d, delays[i-1])
+		}
+	}
+	return nil
 }
 
 func (c Config) validate() error {
@@ -155,6 +181,9 @@ func (c Config) validate() error {
 	if c.SMTPTimeout <= 0 || c.TicketEmailLease <= c.SMTPTimeout {
 		errs = append(errs, fmt.Errorf("SMTP_TIMEOUT must be positive and shorter than TICKET_EMAIL_LEASE, got %s and %s",
 			c.SMTPTimeout, c.TicketEmailLease))
+	}
+	if err := validateRetryDelays(c.MQRetryDelays); err != nil {
+		errs = append(errs, err)
 	}
 	if c.OutboxBatchSize < 1 || c.OutboxBatchSize > 1000 {
 		errs = append(errs, fmt.Errorf("OUTBOX_BATCH_SIZE must be between 1 and 1000, got %d", c.OutboxBatchSize))

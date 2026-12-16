@@ -6,7 +6,6 @@ package report
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -29,8 +28,9 @@ const (
 	maxItemQty       = 100
 )
 
-// ErrInvalidMessage marks a message that can never be processed; it belongs in the dead-letter queue.
-var ErrInvalidMessage = errors.New("invalid order.paid message")
+// ErrInvalidMessage marks a message that can never be processed. It wraps mq.ErrPermanent, so the consumer
+// dead-letters it without retries (W4-06).
+var ErrInvalidMessage = fmt.Errorf("invalid order.paid message: %w", mq.ErrPermanent)
 
 // DB is what the consumer needs from PostgreSQL; *pgxpool.Pool implements it.
 type DB interface {

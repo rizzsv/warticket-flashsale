@@ -20,8 +20,8 @@ const (
 )
 
 // ErrInvalidMessage marks a message that can never be processed (bad envelope or payload). Retrying it will
-// not help; it belongs in the dead-letter queue.
-var ErrInvalidMessage = errors.New("invalid order.paid message")
+// not help: it wraps mq.ErrPermanent, so the consumer dead-letters it without retries (W4-06).
+var ErrInvalidMessage = fmt.Errorf("invalid order.paid message: %w", mq.ErrPermanent)
 
 // paidEvent is the consumer's view of the order.paid payload (docs/events.md). It is declared here, not
 // imported from the order module, so the contract is the JSON; a test checks it against order.PaidEvent.

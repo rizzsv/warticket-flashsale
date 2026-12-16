@@ -90,6 +90,18 @@ mengisi `published_at`.
 | **CDC / transaction log tailing** (Debezium + logical replication) | Latensi lebih rendah dan tanpa polling, tetapi menambah Kafka Connect/Debezium, replication slot yang harus dipantau (WAL menumpuk bila slot macet), dan operasional yang tidak sebanding untuk satu node dev. Masuk akal bersama Kafka (§5 butir 4). |
 | **`LISTEN/NOTIFY`** untuk membangunkan relay | Opsional; ditunda karena polling sudah memenuhi target dan NOTIFY butuh koneksi khusus. Mudah ditambahkan tanpa mengubah kontrak. |
 
+### 4.2 Retry: antrean delay ber-TTL, bukan plugin delayed message (W4-06)
+
+| Alternatif | Keputusan |
+|---|---|
+| **Antrean delay per level + TTL + dead-letter balik** (dipilih) | Fitur inti RabbitMQ, tanpa plugin. Satu antrean per (antrean kerja, delay); semua pesan di satu antrean punya delay yang sama (± jitter ≤ 20%), jadi TTL per pesan tidak terhalang pesan di depannya lebih dari jitter itu. Kembali lewat `requeue.<antrean>` agar hanya consumer asal yang menerima ulang. |
+| Plugin `rabbitmq_delayed_message_exchange` | Satu exchange untuk delay bebas, tetapi plugin pihak ketiga harus dipasang di setiap broker, dan pesan tertunda tidak direplikasi/kurang tahan restart. Tidak sepadan untuk tiga level delay. |
+| `Nack(requeue=true)` | Ditolak: pesan kembali seketika → loop panas yang memakan CPU dan menyumbat antrean. |
+| Retry di dalam handler (sleep) | Ditolak: memblokir consumer selama delay dan hilang bila proses mati. |
+
+Konsekuensi: delay yang bisa dipakai terbatas pada daftar `MQ_RETRY_DELAYS` (antrean dideklarasikan dari daftar
+itu); mengubahnya membuat antrean baru. Retry dan DLQ tetap at-least-once: pesan bisa ganda, consumer wajib idempoten.
+
 ## 5. Kapan Pindah ke Kafka
 
 Pertimbangkan Kafka (atau Redpanda) bila salah satu ini terjadi:

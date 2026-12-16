@@ -19,8 +19,9 @@ type Delivery struct {
 	Redelivered bool
 }
 
-// Handler processes one delivery. nil acknowledges it. An error rejects it without requeue, so the broker
-// dead-letters it to the queue's x-dead-letter-exchange.
+// Handler processes one delivery. nil acknowledges it. An error retries it later or dead-letters it, as
+// Config.Retry says; an error wrapping ErrPermanent is never retried. Without a retry policy an error rejects the
+// delivery without requeue, so the broker dead-letters it to the queue's x-dead-letter-exchange.
 type Handler func(ctx context.Context, d Delivery) error
 
 // Consume delivers messages from queue to handler, one at a time, with manual acknowledgement and the
@@ -74,10 +75,7 @@ func (c *Client) consumeOnce(ctx context.Context, conn *amqp.Connection, queue s
 
 func (c *Client) handle(ctx context.Context, queue string, d amqp.Delivery, handler Handler) {
 	start := time.Now()
-	err := handler(ctx, Delivery{
-		MessageID: d.MessageId, Type: d.Type, RoutingKey: d.RoutingKey, Body: d.Body,
-		Headers: map[string]any(d.Headers), Redelivered: d.Redelivered,
-	})
+	err := handler(ctx, deliveryOf(d))
 	attrs := []any{slog.String("queue", queue), slog.String("message_id", d.MessageId), slog.Duration("took", time.Since(start))}
 	var ackErr error
 	switch {
@@ -86,6 +84,8 @@ func (c *Client) handle(ctx context.Context, queue string, d amqp.Delivery, hand
 	case ctx.Err() != nil:
 		ackErr = d.Nack(false, true)
 		c.log.Info("message requeued on shutdown", attrs...)
+	case c.cfg.Retry.enabled():
+		ackErr = c.fail(ctx, queue, d, err, attrs)
 	default:
 		ackErr = d.Nack(false, false)
 		c.log.Error("message rejected to the dead-letter exchange", append(attrs, slog.String("error", err.Error()))...)
