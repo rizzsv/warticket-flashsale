@@ -45,8 +45,8 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	})
 
 	latest, dirty, err := m.Version()
-	if err != nil || dirty || latest < 9 {
-		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 9", latest, dirty, err)
+	if err != nil || dirty || latest < 10 {
+		t.Fatalf("version=%d dirty=%v err=%v, want clean >= 10", latest, dirty, err)
 	}
 
 	columnExists := func(table, column string) bool {
@@ -110,6 +110,54 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 		_, err := pg.Pool.Exec(ctx, `INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
 			VALUES ($1, 'order', $2, $3, '{"version": 1}')`, uuid.New(), orderID, eventType)
 		return err
+	}
+
+	// 000010: sales_summary. Up backfills PAID orders that have no order.paid outbox row (paid before W4-02)
+	// and leaves out those that do (the report consumer counts them); down drops the table.
+	stepTo(10)
+	stepTo(9)
+	if tableExists("sales_summary") {
+		t.Fatal("000010 down must drop sales_summary")
+	}
+	legacyResv, legacyOrder, eventResv, eventOrder := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, st := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO reservations (id, user_id, event_id, category_id, qty, status, expires_at)
+		  VALUES ($1, $2, $3, $4, 2, 'CONVERTED', now()), ($5, $2, $3, $4, 3, 'CONVERTED', now())`,
+			[]any{legacyResv, userID, eventID, catID, eventResv}},
+		{`INSERT INTO orders (id, user_id, reservation_id, total_idr, status, payment_ref, pay_before, paid_at)
+		  VALUES ($1, $2, $3, 200, 'PAID', 'ref-legacy', now(), now()), ($4, $2, $5, 300, 'PAID', 'ref-event', now(), now())`,
+			[]any{legacyOrder, userID, legacyResv, eventOrder, eventResv}},
+		{`INSERT INTO order_items (id, order_id, category_id, qty, unit_price_idr)
+		  VALUES ($1, $2, $3, 2, 100), ($4, $5, $3, 3, 100)`, []any{uuid.New(), legacyOrder, catID, uuid.New(), eventOrder}},
+		{`INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
+		  VALUES ($1, 'order', $2, 'order.paid', '{"version": 1}')`, []any{uuid.New(), eventOrder}},
+	} {
+		if _, err := pg.Pool.Exec(ctx, st.q, st.args...); err != nil {
+			t.Fatalf("seed for 000010: %v", err)
+		}
+	}
+	stepTo(10)
+	var sTickets, sRevenue, sOrders int64
+	if err := pg.Pool.QueryRow(ctx, `SELECT tickets_sold, revenue_idr, orders_count FROM sales_summary
+		WHERE event_id = $1 AND category_id = $2`, eventID, catID).Scan(&sTickets, &sRevenue, &sOrders); err != nil ||
+		sTickets != 2 || sRevenue != 200 || sOrders != 1 {
+		t.Fatalf("000010 backfill: %d tickets, %d IDR, %d orders, err %v; want only the legacy order (2, 200, 1)",
+			sTickets, sRevenue, sOrders, err)
+	}
+	if _, err := pg.Pool.Exec(ctx, `DELETE FROM sales_summary`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`DELETE FROM outbox_events WHERE aggregate_id = $1 OR aggregate_id = $2`,
+		`DELETE FROM order_items WHERE order_id IN ($1, $2)`, `DELETE FROM orders WHERE id IN ($1, $2)`} {
+		if _, err := pg.Pool.Exec(ctx, q, legacyOrder, eventOrder); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if _, err := pg.Pool.Exec(ctx, `DELETE FROM reservations WHERE id IN ($1, $2)`, legacyResv, eventResv); err != nil {
+		t.Fatal(err)
 	}
 
 	// 000009: ticket tables and orders.confirmed_at. Down drops them; the orders themselves stay.
@@ -281,7 +329,7 @@ func TestIntegrationMigrationsRollBackAndReapply(t *testing.T) {
 	if !columnExists("orders", "pay_before") || !columnExists("orders", "checkout_key") ||
 		!columnExists("orders", "paid_at") || !tableExists("processed_webhooks") || !tableExists("stock_discrepancies") ||
 		!indexExists("uq_outbox_events_order_event") || !columnExists("outbox_events", "attempts") ||
-		!tableExists("tickets") || !columnExists("orders", "confirmed_at") {
+		!tableExists("tickets") || !columnExists("orders", "confirmed_at") || !tableExists("sales_summary") {
 		t.Fatal("latest schema must contain pay_before, checkout_key, paid_at, processed_webhooks, stock_discrepancies and the outbox rules")
 	}
 	if v, dirty, err := m.Version(); err != nil || dirty || v != latest {

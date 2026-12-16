@@ -100,6 +100,15 @@ type Reservation struct {
 	UpdatedAt  time.Time
 }
 
+type SalesSummary struct {
+	EventID     uuid.UUID
+	CategoryID  uuid.UUID
+	TicketsSold int64
+	RevenueIdr  int64
+	OrdersCount int64
+	UpdatedAt   time.Time
+}
+
 type StockDiscrepancy struct {
 	ID             uuid.UUID
 	CategoryID     uuid.UUID

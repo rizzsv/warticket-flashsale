@@ -150,3 +150,21 @@ sql:
           - db_type: "timestamptz"
             go_type: "time.Time"
             nullable: false
+  - engine: "postgresql"
+    queries: "internal/report/queries"
+    schema: "migrations"
+    gen:
+      go:
+        package: "reportdb"
+        out: "internal/report/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: false
+        emit_empty_slices: true
+        overrides:
+          - db_type: "uuid"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+            nullable: false
