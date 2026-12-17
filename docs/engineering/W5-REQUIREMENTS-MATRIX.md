@@ -42,7 +42,7 @@ Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D
 Merged to `main` by squash PR; relevant tests; lint clean, no `TODO` without an issue; docs updated when behaviour,
 endpoints or how-to-run change; every AC checked. There is no CI yet (W6): the local gates are the evidence.
 
-## RIZ-34 — W5-01 Waiting room virtual dengan token giliran · 🟡 implemented (PR pending)
+## RIZ-34 — W5-01 Waiting room virtual dengan token giliran · ✅ Done (PR #30)
 
 | Requirement | Acceptance criterion | Implementation | Test evidence | Status |
 |---|---|---|---|---|

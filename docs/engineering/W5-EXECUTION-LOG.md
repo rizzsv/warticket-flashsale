@@ -2,7 +2,7 @@
 
 | Issue | Title | Status |
 |---|---|---|
-| RIZ-34 | W5-01 Waiting room virtual dengan token giliran | 🟡 In Progress |
+| RIZ-34 | W5-01 Waiting room virtual dengan token giliran | ✅ Done (PR #30, squash-merge) |
 | RIZ-35 | W5-02 Rate limiting token bucket di Redis | ⬜ Backlog |
 | RIZ-36 | W5-03 Dashboard admin | ⬜ Backlog |
 | RIZ-37 | W5-04 Skrip load test k6 | ⬜ Backlog |
@@ -11,7 +11,7 @@
 ## RIZ-34 — W5-01 Waiting room virtual dengan token giliran
 
 - **Branch:** `rizqsyafriano/riz-34-w5-01-waiting-room-virtual-dengan-token` (dari `main` `7638849`)
-- **Linear:** Backlog → In Progress (2026-12-17)
+- **Linear:** Backlog → In Progress → Done setelah merge PR #30 (2026-12-17)
 - **Audit awal:** 5 issue W5 berantai 34 → 35 → 36 → 37 → 38, tanpa komentar; satu-satunya dokumen project adalah aturan
   kerja. Interpretasi W1–W6 dicatat di matriks sebelum coding.
 - **Kode:** `internal/waitingroom` (Lua `enter`/`admit`/`consume`, `Store`, `Service`, `Admitter`, `TokenSigner`,
