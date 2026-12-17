@@ -102,7 +102,7 @@ Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D
 | Experiment without Lua shows oversell | testing | branch `experiment/riz-37-no-lua-oversell` (`EXPERIMENT_RESERVE_GETSET=1`: GET then SET), not merged | 1,604 reservations for 1,000 tickets; Postgres `CHECK` stops tickets at 1,000 but 604 paid orders get none (604 ERROR "refund required"); verify exit 1 | ✅ |
 | DoD: `loadtest/README.md` with how to run and machine specs | DoD | [`loadtest/README.md`](../../loadtest/README.md) | file present | ✅ |
 
-## RIZ-38 — W5-05 Load test, tuning & hasil di README · 🟡 PR pending
+## RIZ-38 — W5-05 Load test, tuning & hasil di README · ✅ Done (PR #34)
 
 | Requirement | Acceptance criterion | Implementation | Test evidence | Status |
 |---|---|---|---|---|

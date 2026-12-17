@@ -6,7 +6,7 @@
 | RIZ-35 | W5-02 Rate limiting token bucket di Redis | ✅ Done (PR #31, squash-merge) |
 | RIZ-36 | W5-03 Dashboard admin | ✅ Done (PR #32, squash-merge) |
 | RIZ-37 | W5-04 Skrip load test k6 | ✅ Done (PR #33, squash-merge) |
-| RIZ-38 | W5-05 Load test, tuning & hasil di README | 🟡 PR pending |
+| RIZ-38 | W5-05 Load test, tuning & hasil di README | ✅ Done (PR #34, squash-merge) |
 
 ## RIZ-34 — W5-01 Waiting room virtual dengan token giliran
 
@@ -212,7 +212,7 @@ Query SQL `takeSnapshot` diuji oleh run sungguhan: lulus (`dev-500`, `war-5000-a
 ## RIZ-38 — W5-05 Load test, tuning & hasil di README
 
 - **Branch:** `rizqsyafriano/riz-38-w5-05-jalankan-load-test-tuning-catat-hasil-di-readme` (dari `main` `80c6787`)
-- **Linear:** Backlog → In Progress
+- **Linear:** Backlog → In Progress → Done setelah merge PR #34 (2026-12-17)
 - **Kode:** `PPROF_ADDR` (config, `httpserver.PprofHandler`/`RunPprof`, API + worker), `singleflight` di
   `catalog.Service.GetEventDetail`, `waitingroom.SpreadRetryAfter` (design D12). Load test: Postgres
   `pg_stat_statements`, semua data container di tmpfs, `stack.sh profile`, `measure.sh`, `tools/*.py`, seed menulis
