@@ -5,11 +5,111 @@
 ![Coverage](https://img.shields.io/badge/domain%20coverage-reservation%2075.6%25%20%7C%20auth%2075.5%25%20%7C%20catalog%2070.5%25-brightgreen)
 ![CI](https://img.shields.io/badge/CI-planned%20in%20W6-lightgrey)
 
-Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ribuan pengguna yang memperebutkan stok terbatas secara bersamaan. Sistem dirancang untuk mencegah **overselling** (stok terjual melebihi kuota), mencegah **double charge** saat terjadi retry atau duplikasi pembayaran, dan memastikan **tidak ada event transaksi yang hilang** saat proses gagal.
+Backend layanan **war tiket & flash sale** berbasis Go untuk menahan lonjakan ribuan pengguna yang memperebutkan stok terbatas secara bersamaan. Sistem dirancang untuk mencegah **overselling** (stok terjual melebihi kuota), mencegah **double charge** saat terjadi retry atau duplikasi pembayaran, dan memastikan **tidak ada event transaksi yang hilang** saat proses gagal. **Load test di satu laptop: 5.000 pembeli rebutan 1.000 tiket, terjual tepat 1.000 di setiap run (13 run, 0 oversell), p95 reservasi 164 ms / p99 336 ms, error rate 0 %, ±690 request/detik** — lihat § Hasil Load Test.
 
-> **Status saat ini — Phase W4 (Queue, Outbox, Retry & DLQ) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). **W3 (selesai):** middleware `Idempotency-Key` (`RIZ-21`) `POST /v1/checkout` transaksional (`RIZ-22`: reservasi `HELD` → order `PENDING_PAYMENT` dalam satu transaksi, payment intent diminta setelah commit, order kedaluwarsa dikembalikan stoknya oleh worker), payment gateway simulator `cmd/paysim` (`RIZ-23`: webhook bertanda tangan HMAC-SHA256, mode chaos, intent idempoten per `Idempotency-Key`), dan webhook pembayaran `POST /v1/webhooks/payment` (`RIZ-24`: verifikasi HMAC atas raw body, dedup `event_id`, `PAID` menaikkan `sold` tepat sekali, `FAILED` mengembalikan stok, pembayaran terlambat → `PAID_AFTER_EXPIRY`), dan rekonsiliasi stok Redis vs PostgreSQL (`RIZ-25`: job worker tiap 1 menit + saat startup, mode lapor ke `stock_discrepancies`, perbaikan lewat `POST /v1/admin/categories/{id}/reconcile?fix=true`), dan suite e2e checkout `make test-e2e` (`RIZ-26`: double submit, retry key sama, key beda, webhook dobel/gagal/telat/palsu, reservasi kedaluwarsa, flash sale dengan gateway chaos; invariant stok dicek di akhir setiap test). **W4 (selesai):** RabbitMQ dengan topologi `orders` → antrean `order.paid.*` + DLQ per antrean, klien `internal/platform/mq` (publisher confirms, manual ack, prefetch 20, reconnect otomatis) di API dan worker (`RIZ-27`, [ADR-003](docs/adr/003-rabbitmq-vs-kafka.md), [`docs/messaging.md`](docs/messaging.md)), transactional outbox (`RIZ-28`: `order.created`/`paid`/`failed`/`expired` ditulis ke `outbox_events` di transaksi yang sama dengan perubahan order, skema di [`docs/events.md`](docs/events.md)), relay outbox di worker (`RIZ-29`: `FOR UPDATE SKIP LOCKED`, publisher confirms, < 1 s setelah commit, aman dijalankan paralel, at-least-once), consumer `order.paid` (`RIZ-30`: e-tiket berkode acak + QR, email lewat Mailpit, konfirmasi order, `GET /v1/orders/{id}/tickets`, idempoten terhadap pesan dobel), dan rekap penjualan (`RIZ-31`: read model `sales_summary`, `GET /v1/admin/events/{id}/summary`, `make verify-summary`), dan retry & DLQ (`RIZ-32`: retry 5 s/30 s/2 m lewat antrean delay ber-TTL + jitter, error permanen langsung ke DLQ, peek & replay DLQ untuk admin, tanpa pesan hilang), dan suite ketahanan (`RIZ-33`, `make test-resilience`: worker dihentikan di tengah, RabbitMQ restart, pesan dobel, pesan rusak — lihat § Ketahanan). **W5 (berjalan):** waiting room (`RIZ-34`: antrean per event di Redis, admission `QUEUE_ADMIT_RATE`/detik sesuai urutan join oleh worker, `X-Queue-Token` bertanda tangan wajib di `POST /v1/reservations` — lihat § Waiting Room) dan rate limit token bucket di Redis (`RIZ-35`: per user untuk reservasi, per IP untuk join antrean & katalog, 429 + `Retry-After`, fail-open, [ADR-004](docs/adr/004-rate-limiting.md) — lihat § Rate Limit) dan dashboard admin (`RIZ-36`: `/admin` + `GET /v1/admin/events/{id}/stats`, cache 1 detik — lihat § Dashboard Admin) dan skrip load test k6 (`RIZ-37`: `make loadtest-seed`/`loadtest-run`/`loadtest-verify` di stack terisolasi, 5.000 pembeli vs 1.000 tiket, verifikasi data akhir — lihat [`loadtest/README.md`](loadtest/README.md)). Tuning & hasil load test di README (W5-05) serta CI/CD (W6) belum selesai.
+> **Status saat ini — Phase W4 (Queue, Outbox, Retry & DLQ) Selesai:** Selain fondasi W0, repository kini mencakup skema PostgreSQL penuh (`migrations/000002_init_schema.*`), repository layer (`pgx/v5` + `sqlc` + `WithTx`), API katalog dengan cursor pagination & cache-aside Redis, autentikasi JWT (`HS256` + bcrypt cost 12 + RBAC admin), stok atomik Redis Lua (`reserve.lua`, `release.lua`, `release_once.lua`), API reservasi dengan hold TTL 10 menit + lock per user + kompensasi, background sweeper (`cmd/worker`, `FOR UPDATE SKIP LOCKED`), unit test domain ≥ 70% (`-race`), serta integration test otomatis memakai Testcontainers (`postgres:16.16-alpine` & `redis:7.4.12-alpine`). **W3 (selesai):** middleware `Idempotency-Key` (`RIZ-21`) `POST /v1/checkout` transaksional (`RIZ-22`: reservasi `HELD` → order `PENDING_PAYMENT` dalam satu transaksi, payment intent diminta setelah commit, order kedaluwarsa dikembalikan stoknya oleh worker), payment gateway simulator `cmd/paysim` (`RIZ-23`: webhook bertanda tangan HMAC-SHA256, mode chaos, intent idempoten per `Idempotency-Key`), dan webhook pembayaran `POST /v1/webhooks/payment` (`RIZ-24`: verifikasi HMAC atas raw body, dedup `event_id`, `PAID` menaikkan `sold` tepat sekali, `FAILED` mengembalikan stok, pembayaran terlambat → `PAID_AFTER_EXPIRY`), dan rekonsiliasi stok Redis vs PostgreSQL (`RIZ-25`: job worker tiap 1 menit + saat startup, mode lapor ke `stock_discrepancies`, perbaikan lewat `POST /v1/admin/categories/{id}/reconcile?fix=true`), dan suite e2e checkout `make test-e2e` (`RIZ-26`: double submit, retry key sama, key beda, webhook dobel/gagal/telat/palsu, reservasi kedaluwarsa, flash sale dengan gateway chaos; invariant stok dicek di akhir setiap test). **W4 (selesai):** RabbitMQ dengan topologi `orders` → antrean `order.paid.*` + DLQ per antrean, klien `internal/platform/mq` (publisher confirms, manual ack, prefetch 20, reconnect otomatis) di API dan worker (`RIZ-27`, [ADR-003](docs/adr/003-rabbitmq-vs-kafka.md), [`docs/messaging.md`](docs/messaging.md)), transactional outbox (`RIZ-28`: `order.created`/`paid`/`failed`/`expired` ditulis ke `outbox_events` di transaksi yang sama dengan perubahan order, skema di [`docs/events.md`](docs/events.md)), relay outbox di worker (`RIZ-29`: `FOR UPDATE SKIP LOCKED`, publisher confirms, < 1 s setelah commit, aman dijalankan paralel, at-least-once), consumer `order.paid` (`RIZ-30`: e-tiket berkode acak + QR, email lewat Mailpit, konfirmasi order, `GET /v1/orders/{id}/tickets`, idempoten terhadap pesan dobel), dan rekap penjualan (`RIZ-31`: read model `sales_summary`, `GET /v1/admin/events/{id}/summary`, `make verify-summary`), dan retry & DLQ (`RIZ-32`: retry 5 s/30 s/2 m lewat antrean delay ber-TTL + jitter, error permanen langsung ke DLQ, peek & replay DLQ untuk admin, tanpa pesan hilang), dan suite ketahanan (`RIZ-33`, `make test-resilience`: worker dihentikan di tengah, RabbitMQ restart, pesan dobel, pesan rusak — lihat § Ketahanan). **W5 (berjalan):** waiting room (`RIZ-34`: antrean per event di Redis, admission `QUEUE_ADMIT_RATE`/detik sesuai urutan join oleh worker, `X-Queue-Token` bertanda tangan wajib di `POST /v1/reservations` — lihat § Waiting Room) dan rate limit token bucket di Redis (`RIZ-35`: per user untuk reservasi, per IP untuk join antrean & katalog, 429 + `Retry-After`, fail-open, [ADR-004](docs/adr/004-rate-limiting.md) — lihat § Rate Limit) dan dashboard admin (`RIZ-36`: `/admin` + `GET /v1/admin/events/{id}/stats`, cache 1 detik — lihat § Dashboard Admin) dan skrip load test k6 (`RIZ-37`: `make loadtest-seed`/`loadtest-run`/`loadtest-verify` di stack terisolasi, 5.000 pembeli vs 1.000 tiket, verifikasi data akhir — lihat [`loadtest/README.md`](loadtest/README.md)) dan tuning berbasis profil (`RIZ-38`: pprof di port loopback terpisah, singleflight cache event, `retry_after` diacak — lihat § Hasil Load Test). CI/CD (W6) belum diimplementasikan.
 
 ---
+
+## Hasil Load Test
+
+5.000 pembeli (k6, semua mulai di detik yang sama) memperebutkan 1.000 tiket (VIP 200 + Festival 800) lewat alur
+lengkap: join waiting room → polling sampai di-admit → reservasi → checkout → bayar (payment simulator auto-pay).
+**Di setiap run tercatat terjual tepat 1.000, tanpa oversell dan tanpa tiket dobel** (`make loadtest-verify`, 9 cek
+di PostgreSQL dan Redis). Cara menjalankan, skenario, dan semua hasil mentah: [`loadtest/README.md`](loadtest/README.md),
+[`loadtest/results/`](loadtest/results/).
+
+**Mesin:** satu laptop untuk k6 *dan* seluruh sistem — AMD Ryzen 7 7735HS, WSL2 dibatasi 6 CPU / 4 GB RAM / swap
+2 GB, Docker di VM yang sama, Go 1.26.8, k6 v2.4.0. k6 sendiri memakai ±1,5 GB untuk 5.000 VU, sehingga VM swap di
+setiap run (150–720 MB). Angka di bawah mengukur laptop ini, bukan kapasitas server; tidak ada klaim production-ready.
+
+### Sebelum → sesudah tuning (median 3 run masing-masing; rentang dalam kurung)
+
+| Metrik (k6, kecuali disebut lain) | Sebelum (`baseline`, `-2`, `-3`) | Sesudah (`fix3-db-pool-30`, `final-confirm`, `-2`) |
+|---|---|---|
+| Terjual / verify | **1.000 / lulus 9/9** (3 dari 3) | **1.000 / lulus 9/9** (3 dari 3) |
+| Error rate (`http_req_failed`, respons tak terduga) | 0 % | 0 % |
+| Reservasi p95 | 164 ms (147–3.184) | 164 ms (140–224) |
+| Reservasi p99 | 200 ms (164–3.278) | 336 ms (286–510) |
+| Join antrean p95 | 2.280 ms (1.490–4.363) | **1.041 ms** (974–1.287) |
+| Join antrean p95, sisi server (access log) | 2.173 ms (680–3.499) | **691 ms** (549–908) |
+| Polling status p95 | 152 ms (27–475) | **14 ms** (12–20) |
+| Checkout p95 / p99 | 188 / 255 ms | 153 / 200 ms |
+| Query `GetEventByID` per run (`pg_stat_statements`) | 4.374 | **1.165** (−73 %) |
+| Throughput | 569 req/s (38.989 request) | 694 req/s (49.641 request)* |
+
+\* Throughput naik karena polling lebih sering (rata-rata jeda 7,5 s, bukan 10 s; perbaikan 2), bukan karena
+kapasitas bertambah. Threshold issue `reservasi p95 < 300 ms` tercapai di 3/3 run sesudah, tetapi juga di 2/3 run
+sebelum: di laptop ini ekor latensi reservasi (p99) didominasi swap dan bervariasi besar antar-run, jadi tidak
+diklaim sebagai hasil tuning.
+
+### Yang ditemukan dan diperbaiki (data dulu, satu perubahan per run)
+
+1. **Stampede cache event saat jam buka.** Profil CPU menunjukkan API hampir menganggur (±28 % satu core), tetapi
+   join p95 sisi server 2,2 s. `pg_stat_statements`: 4.374 query `GetEventByID` untuk 5.000 join — cache event 3 s
+   kosong saat semua join datang bersamaan, sehingga hampir semua ke PostgreSQL dan antre di pool 10 koneksi.
+   **Perbaikan:** `singleflight` di `catalog.Service.GetEventDetail` — miss yang bersamaan untuk satu event berbagi
+   satu load. Hasil: 4.374 → 1.142–1.262 query per run (di 9 dari 9 run sesudahnya), join p95 sisi server median
+   2.173 → 691 ms.
+2. **Gelombang polling setiap 10 detik.** Timeline per 2 detik dari access log: ±3.500–4.500 polling status datang
+   sekaligus di t = 10, 20, 30 s (normalnya ±500), karena semua pembeli yang join di detik yang sama diberi
+   `retry_after` 10 s yang sama; reservasi/checkout yang jatuh di gelombang itu sampai 10× lebih lambat.
+   **Perbaikan:** `retry_after` diacak seragam dalam [⌈r/2⌉, r] (tetap maks 10 s,
+   [design D12](docs/design/waiting-room.md)). Hasil: gelombang hilang (maks ±2.000 per 2 detik, merata), polling
+   status p95 8–20 ms di 4/4 run dengan perbaikan ini vs 27–475 ms di 8/8 run tanpanya; run ablation
+   (`ablation-no-jitter`, konfigurasi akhir tanpa perbaikan ini) memunculkan gelombangnya lagi.
+3. **Dicoba, dampak tidak terbukti:** pool Redis 200 koneksi (2.320 goroutine menunggu koneksi Redis di detik
+   pertama; sesudahnya 252 di satu run dan 2.932 di run lain → **tidak dipakai**), dan `DB_MAX_CONNS=30` untuk stack
+   load test (goroutine menunggu koneksi PostgreSQL 34 → 0 di dua run, tapi 35 dan 69 di dua run lain → dipertahankan
+   di `loadtest/loadtest.env`, tidak diklaim sebagai perbaikan; default aplikasi tetap 10).
+
+Alat ukur: `net/http/pprof` di listener terpisah yang hanya boleh loopback (`PPROF_ADDR`, default mati), CPU/heap
+profile dan dump goroutine selama run, `pg_stat_statements`, durasi per request di access log, `vmstat`
+(`sh loadtest/measure.sh <nama>`).
+
+### Bukti `sold = 1000` (`make loadtest-verify`, run `final-confirm-2`)
+
+```text
+  Festival   quota   800  sold   800  paid   800  held    0  pending    0  redis 0
+  VIP        quota   200  sold   200  paid   200  held    0  pending    0  redis 0
+  orders: map[PAID:1000]
+PASS  tiket PAID = expected                  SUM(qty) order PAID = 1000, expected 1000
+PASS  sold = expected                        SUM(sold) = 1000, expected 1000
+PASS  tidak ada oversell                     -
+PASS  stok Redis = PostgreSQL                -
+PASS  stok Redis = 0                         total 0, 0 key hilang
+PASS  tidak ada tiket dobel                  1000 tiket, 1000 kode unik, 0 order PAID dengan jumlah tiket salah, 0 tiket untuk order belum PAID
+PASS  outbox pending = 0                     0 event belum dipublikasikan
+PASS  tidak ada reservasi/order menggantung  HELD 0 tiket, PENDING_PAYMENT 0 tiket
+PASS  tidak ada pembayaran terlambat         0 order PAID_AFTER_EXPIRY (dibayar tanpa tiket)
+all 9 checks passed
+```
+
+### Ringkasan k6 (run `final-confirm-2`)
+
+```text
+run final-confirm-2: 5000 buyers, event cc18677e-4fe2-468e-b426-6781b31fe80e, 1000 tickets
+reservation_success 1000  checkout_success 1000  sold_out 4000
+http_reqs 49641 (688.8/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 973.6 ms  p99 1045.0 ms  max 1648.1 ms
+status    p95 13.9 ms  p99 36.9 ms  max 226.9 ms
+reserve   p95 139.6 ms  p99 510.2 ms  max 613.8 ms
+checkout  p95 142.5 ms  p99 179.8 ms  max 212.2 ms
+time_in_queue p50 13084.5 ms  p95 21396.9 ms
+```
+
+**Pelajaran.** Benar dulu, baru cepat: eksperimen tanpa Lua (RIZ-37) menjual 1.604 tiket untuk kuota 1.000, dan
+`verify` menangkapnya. Bottleneck di sini bukan CPU melainkan *antrean*: ribuan request yang datang di detik yang
+sama mengantre di pool PostgreSQL lalu di pool Redis, dan polling yang serempak menciptakan lonjakan buatan sendiri —
+dua-duanya baru terlihat dengan menghitung (query, goroutine, request per 2 detik), bukan menebak. Satu laptop
+memberi variasi besar antar-run, jadi setiap angka di atas adalah median beberapa run, dan yang tidak konsisten
+ditulis apa adanya.
+
+**Dashboard saat war** (RIZ-36): `GET /v1/admin/events/{id}/stats` dipolling tiap detik selama `final-confirm` —
+stok Redis 964 → 805 → 655 → … → 0, terjual 0 → 1.000, `sold_out` menjadi `true` di detik ke-22
+([`final-confirm.dashboard.txt`](loadtest/results/final-confirm.dashboard.txt)). Latensinya di bawah beban: p50 8 ms,
+p95 65 ms (sisi server) dan 20 ms di `final-confirm-2` — target RIZ-36 p95 < 50 ms terpenuhi di integration test
+(4,5 ms) tetapi tidak di satu dari dua run load test ini.
 
 ## Tujuan & Batasan Phase W0
 
@@ -207,6 +307,7 @@ Daftar variabel di `.env.example`:
 | `RATE_LIMIT_QUEUE_JOIN` | `10/1m` | Default | Rate limit join waiting room per IP klien. |
 | `RATE_LIMIT_CATALOG` | `60/1m` | Default | Rate limit `GET /v1/events` dan `GET /v1/events/{id}` per IP klien. |
 | `TRUSTED_PROXIES` | *(kosong)* | Opsional | CIDR reverse proxy yang `X-Forwarded-For`-nya dipercaya. Kosong = IP klien adalah TCP peer, header proxy diabaikan. |
+| `PPROF_ADDR` | *(kosong)* | Opsional | Menyalakan `net/http/pprof` (API dan worker) di listener terpisah, mis. `127.0.0.1:6060`. Hanya alamat loopback yang diterima; tidak pernah di router API. Kosong = mati. |
 | `RECONCILE_INTERVAL` | `1m` | Default `1m` | Interval rekonsiliasi stok Redis vs PostgreSQL di `cmd/worker` (juga dijalankan saat startup API dan worker). Key stok yang hilang kembali ≤ 1 interval; selisih hanya dilaporkan. Lihat ADR-002 §7. |
 | `SWEEPER_INTERVAL` / `SWEEPER_BATCH_SIZE` | `5s` / `100` | Default `5s`/`100` | Interval & batch sweeper reservasi dan sweeper order kedaluwarsa di `cmd/worker`. |
 | `IDEMPOTENCY_TTL` / `IDEMPOTENCY_LOCK_TIMEOUT` / `IDEMPOTENCY_CLEANUP_INTERVAL` | `24h` / `60s` / `1h` | Default | Masa berlaku key, batas `IN_PROGRESS` stale, frekuensi cleanup (`docs/design/idempotency.md`). |
@@ -528,5 +629,5 @@ Detail pengamanan dan performa:
   - **W1–2 · Katalog & reservasi** *(Selesai)* — Skema DB (`docs/database-schema.md`), repository `pgx`+`sqlc`+`WithTx`, katalog API, JWT auth, desain reservasi (`docs/design/reservation-flow.md`, `docs/adr/002-stok-atomik-di-redis.md`), stok atomik Redis Lua, API reservasi 10m hold, sweeper `cmd/worker`, unit test ≥ 70% (`-race`), Testcontainers integration suite.
   - **W3 · Checkout idempotent & pembayaran** *(Selesai)* — Idempotency-Key (`docs/design/idempotency.md`) checkout transaksional `POST /v1/checkout`, payment simulator `cmd/paysim`, webhook pembayaran `POST /v1/webhooks/payment`, rekonsiliasi stok (ADR-002 §7), dan suite e2e `make test-e2e` selesai. Jejak requirement: `docs/engineering/W3-REQUIREMENTS-MATRIX.md`.
   - **W4 · Queue, outbox, retry & DLQ** *(selesai)* — RabbitMQ & topologi (`docs/messaging.md`, ADR-003), transactional outbox (`docs/events.md`), relay outbox (`docs/messaging.md` § Relay), consumer e-tiket + konfirmasi (§ E-tiket) rekap penjualan (`make verify-summary`), retry & DLQ (`docs/messaging.md` § Retry & DLQ), dan suite ketahanan (§ Ketahanan, `make test-resilience`) selesai. Jejak requirement: `docs/engineering/W4-REQUIREMENTS-MATRIX.md`.
-  - **W5 · Waiting room, rate limit & load test** *(berjalan)* — Waiting room (`RIZ-34`, selesai: § Waiting Room), rate limit token bucket (`RIZ-35`, selesai: § Rate Limit), dashboard admin (`RIZ-36`, selesai: § Dashboard Admin), skrip k6 load test 5.000 VU (`RIZ-37`, [`loadtest/README.md`](loadtest/README.md)), tuning & hasil (`RIZ-38`).
+  - **W5 · Waiting room, rate limit & load test** *(berjalan)* — Waiting room (`RIZ-34`, selesai: § Waiting Room), rate limit token bucket (`RIZ-35`, selesai: § Rate Limit), dashboard admin (`RIZ-36`, selesai: § Dashboard Admin), skrip k6 load test 5.000 VU (`RIZ-37`, [`loadtest/README.md`](loadtest/README.md)), tuning & hasil (`RIZ-38`, § Hasil Load Test).
   - **W6 · Docker, CI/CD & dokumentasi** — Multi-stage Dockerfile, GitHub Actions CI, OpenAPI/Swagger, rilis v1.0.0.

@@ -1,0 +1,4 @@
+events|5073|168
+orders|9060|81
+reservations|5505|19
+ticket_categories|8088|1192

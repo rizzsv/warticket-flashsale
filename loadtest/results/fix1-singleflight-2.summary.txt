@@ -1,0 +1,8 @@
+run fix1-singleflight-2: 5000 buyers, event 35e33b08-f656-4dbc-83a9-975a56c706fa, 1000 tickets
+reservation_success 1000  checkout_success 1000  sold_out 4000
+http_reqs 39281 (581.1/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 1744.2 ms  p99 1830.7 ms  max 2085.5 ms
+status    p95 141.1 ms  p99 196.4 ms  max 798.8 ms
+reserve   p95 714.1 ms  p99 1061.4 ms  max 1271.6 ms
+checkout  p95 267.5 ms  p99 490.1 ms  max 664.7 ms
+time_in_queue p50 12388.5 ms  p95 21663.2 ms

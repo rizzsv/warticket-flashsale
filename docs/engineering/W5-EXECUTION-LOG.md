@@ -6,7 +6,7 @@
 | RIZ-35 | W5-02 Rate limiting token bucket di Redis | ✅ Done (PR #31, squash-merge) |
 | RIZ-36 | W5-03 Dashboard admin | ✅ Done (PR #32, squash-merge) |
 | RIZ-37 | W5-04 Skrip load test k6 | ✅ Done (PR #33, squash-merge) |
-| RIZ-38 | W5-05 Load test, tuning & hasil di README | ⬜ Backlog |
+| RIZ-38 | W5-05 Load test, tuning & hasil di README | 🟡 PR pending |
 
 ## RIZ-34 — W5-01 Waiting room virtual dengan token giliran
 
@@ -208,4 +208,71 @@ Query SQL `takeSnapshot` diuji oleh run sungguhan: lulus (`dev-500`, `war-5000-a
   diuji unit; sisanya I/O (migrasi, `COPY`, HTTP, query) yang dibuktikan oleh empat run sungguhan.
 - Lingkungan: stack load test dimatikan (`make loadtest-down`: 0 container `warticket-loadtest-*`, 0 proses);
   container dev dan proyek lain tidak disentuh; DB dev tidak dipakai.
+
+## RIZ-38 — W5-05 Load test, tuning & hasil di README
+
+- **Branch:** `rizqsyafriano/riz-38-w5-05-jalankan-load-test-tuning-catat-hasil-di-readme` (dari `main` `80c6787`)
+- **Linear:** Backlog → In Progress
+- **Kode:** `PPROF_ADDR` (config, `httpserver.PprofHandler`/`RunPprof`, API + worker), `singleflight` di
+  `catalog.Service.GetEventDetail`, `waitingroom.SpreadRetryAfter` (design D12). Load test: Postgres
+  `pg_stat_statements`, semua data container di tmpfs, `stack.sh profile`, `measure.sh`, `tools/*.py`, seed menulis
+  token admin. Tanpa migrasi.
+- **Keputusan:** W25–W32 di matrix.
+
+### Alur investigasi (data dulu, satu perubahan per run)
+
+1. `baseline` (kode `main`): 9/9, tapi join p95 2,3 s. Profil CPU API: ±28 % satu core — bukan CPU. Access log: join
+   p95 sisi server 2,2 s → waktu habis di dalam API, menunggu sesuatu.
+2. Hipotesis stampede cache event. Bukti pertama (`pg_stat_user_tables.idx_scan` pada `events`) **ternyata tidak
+   valid**: FK check dari `tickets`/`reservations` ikut terhitung (fix 1 tidak mengubahnya). Diganti
+   `pg_stat_statements`: 4.374 `GetEventByID` untuk 5.000 join (`baseline-3`).
+3. Variansi antar-run besar (`baseline-2`: join p95 sisi server 680 ms; `baseline-3`: 3,5 s; reservasi p95 147 → 3.184
+   ms pada kode yang sama). Sejak itu klaim memakai median ≥ 3 run atau hitungan deterministik.
+4. Fix 1 singleflight → 1.142–1.262 `GetEventByID` (9/9 run). Dump goroutine saat burst (`fix1-singleflight-2`):
+   2.320 goroutine menunggu koneksi Redis (`ConnPool.waitTurn`, pool default 60).
+5. Percobaan pool Redis 200: 252 lalu 2.932 penunggu di dua run → tidak konsisten, **tidak dipakai**. Sampel
+   goroutine tiap 3 s: menunggu pool hanya di detik pertama; tidak ada yang menjelaskan lonjakan reservasi.
+6. Timeline per 2 detik dari access log: polling status bergelombang ±4.000 tiap 10 s, reservasi/checkout di gelombang
+   itu sampai 10× lebih lambat. Fix 2 `retry_after` diacak → gelombang hilang, status p95 8–20 ms (4/4 run).
+7. Sisa: 34 goroutine menunggu koneksi PostgreSQL di t≈9 s → `DB_MAX_CONNS=30`: 0, 35, 0 dan 69 di empat run dengannya → tidak
+   terbukti; dipertahankan hanya di `loadtest.env`.
+8. Konfirmasi konfigurasi akhir (`final-confirm`, `final-confirm-2`) dan ablation tanpa fix 2 (gelombang kembali).
+
+### Temuan lain
+
+- **RabbitMQ load test gagal start (sekali, lalu terulang):** `.erlang.cookie` tidak terbaca. Penyebab: image
+  RabbitMQ/Redis mendeklarasikan volume anonim, dan `compose down` tanpa `-v` meninggalkannya. Perbaikan: semua data
+  di tmpfs + `down -v` (hanya project `warticket-loadtest`). Hasil run gagal saat itu (`fix2-redis-pool-200`
+  percobaan pertama, 100 % gagal koneksi) dihapus dan run diulang; driver kini berhenti bila seed gagal.
+- **Volume anonim yang tertinggal:** 28 volume dangling dibuat sejak 10:00 hari ini (load test RIZ-37/38 dan
+  Testcontainers), 62 lebih lama. Volume anonim tidak berlabel project, jadi kepemilikannya tidak bisa dibuktikan;
+  **tidak ada yang dihapus** — daftar dan usulan pembersihan ada di laporan akhir untuk keputusan pemilik.
+- **Dashboard di bawah beban:** stats p95 sisi server 65 ms (`final-confirm`), di atas target RIZ-36 50 ms di satu
+  dari dua run (lihat W16).
+- `fix1-singleflight` dijalankan dua kali dengan nama sama; file hasil adalah run kedua (dengan
+  `pg_stat_statements`). Run pertama tidak dilaporkan.
+
+### Mutation test
+
+| Mutasi | Test yang gagal |
+|---|---|
+| S1: singleflight dengan key unik per panggilan (tidak berbagi) | `TestGetEventDetailConcurrentMissesShareOneLoad` |
+| S2: load terikat pada context pemanggil pertama | `TestGetEventDetailCancelledCallerDoesNotFailTheOthers` |
+| S3: slice kategori dibagi antar-pemanggil | `TestGetEventDetailConcurrentMissesShareOneLoad` |
+| J1: `view` memakai `RetryAfter` tanpa pengacakan | `TestWaitingViewSpreadsRetryAfter` |
+| J2: `SpreadRetryAfter` tidak mengacak | `TestSpreadRetryAfter`, `TestWaitingViewSpreadsRetryAfter` |
+| J3: pengacakan bisa melewati batas atas | `TestSpreadRetryAfter` |
+| P1: `PPROF_ADDR` alamat apa pun diterima | config `PPROF_ADDR on every interface/private/0.0.0.0` |
+| P2: host kosong (`:6060`, semua interface) dianggap loopback | config `PPROF_ADDR on every interface` |
+| P3: pprof di-mount di router API | `TestPprofOnlyOnItsOwnHandler` |
+
+### Gates
+
+- gofmt/goimports 0 file, `go mod tidy` (hanya `golang.org/x/sync` jadi dependensi langsung, `go.sum` tetap), vet +
+  golangci-lint 3 tag set bersih, 0 `nolint`, `sqlc diff` bersih, `make build`, `make test` ok, `sh -n` skrip ok.
+- `make test-integration GOFLAGS=-count=1`: 31/31 paket ok, 0 race (2 m 20 s). `make test-e2e` ok (105 s).
+- Coverage: `internal/catalog` 71.5 %, `internal/waitingroom` 82.9 %, `internal/platform/httpserver` 85.7 %,
+  `internal/platform/config` 90.3 %.
+- Lingkungan: stack load test dimatikan (0 container `warticket-loadtest-*`, 0 proses); DB dev tidak dipakai;
+  container dev dan proyek lain tidak disentuh.
 

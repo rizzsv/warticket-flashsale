@@ -1,0 +1,15 @@
+5296|0.001|6|commit
+5296|0.001|7|begin
+3002|0.301|902|SELECT $2 FROM ONLY "public"."ticket_categories" x WHERE "id" OPERATOR(pg_catalog.=) $1 FOR KEY SHARE OF x
+3000|0.166|499|-- name: MarkMessageProcessed :execrows INSERT INTO processed_messages (consumer, message_id) VALUES ($1, $2) 
+3000|0.140|419|SELECT $2 FROM ONLY "public"."users" x WHERE "id" OPERATOR(pg_catalog.=) $1 FOR KEY SHARE OF x
+3000|0.059|177|SELECT $2 FROM ONLY "public"."orders" x WHERE "id" OPERATOR(pg_catalog.=) $1 FOR KEY SHARE OF x
+2004|0.170|340|SELECT $2 FROM ONLY "public"."events" x WHERE "id" OPERATOR(pg_catalog.=) $1 FOR KEY SHARE OF x
+2000|0.260|519|-- name: InsertOutboxEvent :exec INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payl
+1167|0.113|132|-- name: GetEventByID :one SELECT id, name, venue, starts_at, sale_starts_at, sale_ends_at, status, created_at
+1096|0.218|239|-- name: InsertProcessedWebhook :execrows INSERT INTO processed_webhooks (event_id, payment_ref, order_id, eve
+1091|0.093|102|-- name: GetActiveReservationByUserAndEvent :one SELECT id, user_id, event_id, category_id, qty, status, expir
+1091|0.146|159|-- name: GetCategoryByID :one SELECT id, event_id, name, price_idr, quota, sold, created_at, updated_at FROM t
+1000|0.885|885|-- name: ClaimKey :execrows INSERT INTO idempotency_keys (user_id, key, request_hash, status, lock_token, lock
+1000|0.121|121|-- name: SetProcessedWebhookOutcome :execrows UPDATE processed_webhooks SET outcome = $1 WHERE event_id = $2
+1000|0.407|407|-- name: InsertTicket :execrows INSERT INTO tickets (id, order_id, seq, event_id, category_id, code, qr_png) V

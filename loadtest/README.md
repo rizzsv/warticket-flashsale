@@ -33,10 +33,10 @@ timestamp. `VUS=<n>` menjalankan sebagian pembeli saja. Variabel lain di kepala 
 
 | Bagian | Di mana | Catatan |
 |---|---|---|
-| PostgreSQL 16, Redis 7.4, RabbitMQ 3.13, Mailpit | [`docker-compose.yml`](docker-compose.yml), project Compose `warticket-loadtest` | Port sendiri (15436, 16382, 15673, 11025) hanya di `127.0.0.1`; data Postgres di tmpfs, jadi tiap `loadtest-seed` mulai dari DB kosong |
-| API, worker, payment simulator | proses lokal, di-build ke `loadtest/.bin/` oleh [`stack.sh`](stack.sh) | Log dan PID di `loadtest/.run/` (atau `LOADTEST_RUN_DIR`); `stack.sh down` hanya mematikan PID yang dia catat |
+| PostgreSQL 16, Redis 7.4, RabbitMQ 3.13, Mailpit | [`docker-compose.yml`](docker-compose.yml), project Compose `warticket-loadtest` | Port sendiri (15436, 16382, 15673, 11025) hanya di `127.0.0.1`; semua data di tmpfs (tidak ada volume, juga bukan volume anonim), jadi tiap `loadtest-seed` mulai dari kosong; `pg_stat_statements` aktif |
+| API, worker, payment simulator | proses lokal, di-build ke `loadtest/.bin/` oleh [`stack.sh`](stack.sh) | Log dan PID di `loadtest/.run/` (atau `LOADTEST_RUN_DIR`); `stack.sh down` hanya mematikan PID yang dia catat; pprof API `127.0.0.1:16060`, worker `127.0.0.1:16061` |
 | Konfigurasi | [`loadtest.env`](loadtest.env) | Secret khusus load test, bukan milik lingkungan mana pun |
-| Seed dan verify | [`cmd/loadtest`](../cmd/loadtest) | **Menolak** database selain `warticket_loadtest` di loopback, jadi DB dev tidak pernah tersentuh |
+| Seed dan verify | [`cmd/loadtest`](../cmd/loadtest) | **Menolak** database selain `warticket_loadtest` di loopback, jadi DB dev tidak pernah tersentuh; seed juga menulis token admin (`data/admin.json`) untuk memantau dashboard |
 
 API dan payment simulator sengaja jalan di host yang sama: simulator harus bisa memanggil webhook API (di dev,
 container paysim memanggil `host.docker.internal`, yang dari WSL tidak sampai ke API).
@@ -125,6 +125,42 @@ Branch [`experiment/riz-37-no-lua-oversell`](https://github.com/rizzsv/warticket
 Pelajaran: constraint database mencegah tiket dobel, tapi tidak mencegah uang pembeli diambil untuk tiket yang tidak
 ada. Pengurangan stok yang atomik di Redis (Lua, [ADR-002](../docs/adr/002-stok-atomik-di-redis.md)) yang mencegah
 itu sejak awal.
+
+## Hasil tuning (RIZ-38)
+
+Ringkasan, tabel sebelum → sesudah, dan pelajaran: [README § Hasil Load Test](../README.md#hasil-load-test). Semua
+run 5.000 pembeli vs 1.000 tiket; latensi dalam ms (k6).
+
+| Run | Perubahan | Verify | Reservasi p95 / p99 | Join p95 | Status p95 | Error | req/s | `GetEventByID` |
+|---|---|---|---|---|---|---|---|---|
+| [`baseline`](results/baseline.summary.txt) | kode `main` sebelum RIZ-38 | ✅ 9/9 | 147 / 164 | 2280 | 152 | 0 % | 604 | - |
+| [`baseline-2`](results/baseline-2.summary.txt) | idem | ✅ 9/9 | 164 / 200 | 1490 | 475 | 0 % | 538 | - |
+| [`baseline-3`](results/baseline-3.summary.txt) | idem, + `pg_stat_statements` | ✅ 9/9 | 3184 / 3278 | 4363 | 27 | 0 % | 569 | 4.374 |
+| [`fix1-singleflight`](results/fix1-singleflight.summary.txt) | + singleflight cache event | ✅ 9/9 | 370 / 481 | 1177 | 196 | 0 % | 565 | 1.262 |
+| [`fix1-singleflight-2`](results/fix1-singleflight-2.summary.txt) | idem, + dump goroutine saat burst | ✅ 9/9 | 714 / 1061 | 1744 | 141 | 0 % | 581 | 1.142 |
+| [`fix2-redis-pool-200`](results/fix2-redis-pool-200.summary.txt) | fix 1 + pool Redis 200 (percobaan, **tidak dipakai**) | ✅ 9/9 | 808 / 892 | 1295 | 141 | 0 % | 569 | 1.159 |
+| [`fix2-redis-pool-200-2`](results/fix2-redis-pool-200-2.summary.txt) | idem | ✅ 9/9 | 158 / 633 | 1346 | 313 | 0 % | 597 | 1.158 |
+| [`fix2-retry-jitter`](results/fix2-retry-jitter.summary.txt) | fix 1 + `retry_after` diacak | ✅ 9/9 | 209 / 402 | 1270 | 8 | 0 % | 687 | 1.159 |
+| [`fix3-db-pool-30`](results/fix3-db-pool-30.summary.txt) | fix 1 + 2 + `DB_MAX_CONNS=30` (konfigurasi akhir) | ✅ 9/9 | 224 / 286 | 1041 | 12 | 0 % | 695 | 1.167 |
+| [`final-confirm`](results/final-confirm.summary.txt) | konfigurasi akhir, + pantau dashboard | ✅ 9/9 | 164 / 336 | 1287 | 20 | 0 % | 694 | 1.165 |
+| [`final-confirm-2`](results/final-confirm-2.summary.txt) | konfigurasi akhir, via `measure.sh` | ✅ 9/9 | 140 / 510 | 974 | 14 | 0 % | 689 | 1.154 |
+| [`ablation-no-jitter`](results/ablation-no-jitter.summary.txt) | konfigurasi akhir **tanpa** acak `retry_after` | ✅ 9/9 | 96 / 498 | 1845 | 27 | 0 % | 562 | 1.156 |
+
+Per run juga tersimpan: `<run>.server.txt` (latensi sisi server dari access log), `.statements.txt`
+(`pg_stat_statements`), `.goroutines.jsonl` (apa yang ditunggu goroutine tiap 3 s), `.timeline.txt` (request per
+2 detik), `.vmstat.txt`, dan di `results/profiles/` profil CPU/heap API dan worker serta dump goroutine saat burst.
+
+### Mengukur satu run
+
+```sh
+sh loadtest/measure.sh <nama>                       # seed + run + verify + semua pengukuran di atas
+MEASURE_DASHBOARD=1 sh loadtest/measure.sh <nama>   # + polling GET /v1/admin/events/{id}/stats tiap detik
+sh loadtest/stack.sh profile <nama> 30              # hanya profil CPU 30 s + heap (stack harus jalan)
+go tool pprof -top loadtest/.bin/api loadtest/results/profiles/<nama>-api-cpu.pprof
+```
+
+Butuh `python3` untuk alat di [`tools/`](tools/). pprof hanya mendengarkan di loopback (`PPROF_ADDR`, mati di luar
+load test).
 
 ## Batasan
 

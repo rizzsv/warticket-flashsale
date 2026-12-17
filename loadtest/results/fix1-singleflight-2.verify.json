@@ -1,0 +1,83 @@
+{
+  "checks": [
+    {
+      "name": "tiket PAID = expected",
+      "ok": true,
+      "detail": "SUM(qty) order PAID = 1000, expected 1000"
+    },
+    {
+      "name": "sold = expected",
+      "ok": true,
+      "detail": "SUM(sold) = 1000, expected 1000"
+    },
+    {
+      "name": "tidak ada oversell",
+      "ok": true,
+      "detail": "-"
+    },
+    {
+      "name": "stok Redis = PostgreSQL",
+      "ok": true,
+      "detail": "-"
+    },
+    {
+      "name": "stok Redis = 0",
+      "ok": true,
+      "detail": "total 0, 0 key hilang"
+    },
+    {
+      "name": "tidak ada tiket dobel",
+      "ok": true,
+      "detail": "1000 tiket, 1000 kode unik, 0 order PAID dengan jumlah tiket salah, 0 tiket untuk order belum PAID"
+    },
+    {
+      "name": "outbox pending = 0",
+      "ok": true,
+      "detail": "0 event belum dipublikasikan"
+    },
+    {
+      "name": "tidak ada reservasi/order menggantung",
+      "ok": true,
+      "detail": "HELD 0 tiket, PENDING_PAYMENT 0 tiket"
+    },
+    {
+      "name": "tidak ada pembayaran terlambat",
+      "ok": true,
+      "detail": "0 order PAID_AFTER_EXPIRY (dibayar tanpa tiket)"
+    }
+  ],
+  "event_id": "35e33b08-f656-4dbc-83a9-975a56c706fa",
+  "passed": true,
+  "snapshot": {
+    "expected_sold": 1000,
+    "categories": [
+      {
+        "name": "Festival",
+        "quota": 800,
+        "sold": 800,
+        "paid_qty": 800,
+        "held_qty": 0,
+        "pending_qty": 0,
+        "redis_stock": 0
+      },
+      {
+        "name": "VIP",
+        "quota": 200,
+        "sold": 200,
+        "paid_qty": 200,
+        "held_qty": 0,
+        "pending_qty": 0,
+        "redis_stock": 0
+      }
+    ],
+    "orders_by_status": {
+      "PAID": 1000
+    },
+    "tickets": 1000,
+    "distinct_ticket_codes": 1000,
+    "paid_orders_with_wrong_ticket_count": 0,
+    "tickets_of_unpaid_orders": 0,
+    "outbox_pending": 0
+  },
+  "verified_at": "2026-12-17T04:21:41.067907733Z"
+}

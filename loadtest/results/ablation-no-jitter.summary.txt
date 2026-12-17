@@ -1,0 +1,8 @@
+run ablation-no-jitter: 5000 buyers, event fad1141e-b1b7-45f6-babf-1fc64de0021e, 1000 tickets
+reservation_success 1000  checkout_success 1000  sold_out 4000
+http_reqs 41073 (562.3/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 1845.5 ms  p99 1935.3 ms  max 2215.5 ms
+status    p95 26.7 ms  p99 69.6 ms  max 287.2 ms
+reserve   p95 96.2 ms  p99 497.8 ms  max 580.8 ms
+checkout  p95 121.3 ms  p99 215.8 ms  max 282.1 ms
+time_in_queue p50 12712.0 ms  p95 21962.7 ms

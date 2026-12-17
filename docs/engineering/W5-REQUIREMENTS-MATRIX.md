@@ -50,7 +50,15 @@ RIZ-33 (W4, Done) → RIZ-34 → RIZ-35 → RIZ-36 → RIZ-37 → RIZ-38 → RIZ
 | W22 | "terjual tepat 1.000" | step 3 lists 5 checks | 9 checks: the 5 + no category above quota, Redis = Postgres per category, nothing HELD/PENDING, no `PAID_AFTER_EXPIRY` | Without them "exactly" could hide paid-without-ticket or stuck holds (the no-Lua experiment shows why). |
 | W23 | Threshold reserve p95 < 300 ms | "angka awal, sesuaikan" | Not changed. Full run on this laptop: p95 5,148 ms → threshold fails and is reported | Tuning and its measurements are RIZ-38; changing the target to pass is not allowed. |
 | W24 | Categories | "1 kategori atau 2" | 2: VIP 200 + Festival 800 (`LT_CATEGORIES`); buyers pick in proportion to quota and fall back on `SOLD_OUT` | Exercises the per-category stock keys and the multi-category sold-out flag. |
-| W16 | Stats p95 < 50 ms measured where | AC3 | Integration test over HTTP against Testcontainers (computed and cached), plus during the RIZ-38 load test | The AC gives no environment; both are recorded. |
+| W25 | pprof "di port admin terpisah (jangan publik)" (RIZ-38) | — | `PPROF_ADDR`, default off; config accepts loopback `host:port` only; own `http.Server` + `ServeMux` (never the chi router); API and worker | "Not public" enforced by validation, not by convention; tests prove the API router answers 404 on `/debug/pprof/*`. |
+| W26 | Baseline and variance | "Run baseline" | 3 baseline runs on unchanged `main` code; every claim is a median of ≥ 3 runs or a deterministic count | Reserve p95 varied 147–3,184 ms across identical runs on this laptop (k6 1.5 GB in a 4 GB VM → swap). |
+| W27 | Hot-path evidence | "pilih berdasar data, bukan tebakan" | `pg_stat_statements` in the load-test Postgres, goroutine dumps (burst + every 3 s), server-side durations from the access log, 2-s timelines | `pg_stat_user_tables.idx_scan` was rejected as evidence: it also counts FK checks (found while measuring). |
+| W28 | Fix 1: catalog cache stampede | candidate "Cache katalog, kurangi query di jalur panas" | `singleflight` per event in `catalog.Service.GetEventDetail`; load detached from the first caller (5 s bound), each caller gets its own slice | 4,374 → 1,142–1,262 `GetEventByID` per run (9/9 runs); data, TTL and API unchanged. |
+| W29 | Fix 2: synchronized polling | not a listed candidate; found in the data | `retry_after` uniform in [⌈r/2⌉, r] (design D12), cap 10 s kept | Waves of ~4,000 polls every 10 s; status p95 8–20 ms (4/4) vs 27–475 ms (8/8); ablation run reproduces the waves. Trade-off: ~33 % more polls. |
+| W30 | Pool sizes | candidate "pgxpool MaxConns dan Redis PoolSize" | Redis 200: not adopted (inconclusive). `DB_MAX_CONNS=30` kept in `loadtest/loadtest.env` only; application default stays 10 | Measured, not proven (Postgres-pool waiters 0 / 35 / 0 / 69 in the four runs with it); changing a production default without proof would be invented sizing. |
+| W31 | `ADMIT_RATE` vs reservation latency | candidate | Not changed (50/s) and not measured in this issue | At 50/s the sale sold out in ~22–25 s and reservation p95 met the threshold in the final runs; varying the rate is a separate experiment, its effect is not claimed. |
+| W32 | "Ulangi sampai threshold tercapai atau ketemu batas mesin" | — | Threshold met 3/3 in the final configuration; machine limit recorded (swap, single laptop) | Also met in 2/3 baseline runs, so not claimed as a tuning result. |
+| W16 | Stats p95 < 50 ms measured where | AC3 | Integration test over HTTP against Testcontainers (computed and cached), plus during the RIZ-38 load test | The AC gives no environment; both are recorded. Result under the 5,000-VU war (RIZ-38): server-side p50 8 ms, **p95 65 ms** (`final-confirm`) and client p95 20 ms (`final-confirm-2`) — above 50 ms in one of two runs on the saturated laptop. |
 | W12 | Load test vs per-IP limits | RIZ-37 runs 5,000 VUs from one machine | Decided in RIZ-37 and recorded there | Every VU shares one IP; the per-IP rules would stop the test. |
 
 Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D11).
@@ -93,6 +101,18 @@ Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D
 | `handleSummary` → `loadtest/results/` | step 4 | JSON + text per run | files present, no tokens | ✅ |
 | Experiment without Lua shows oversell | testing | branch `experiment/riz-37-no-lua-oversell` (`EXPERIMENT_RESERVE_GETSET=1`: GET then SET), not merged | 1,604 reservations for 1,000 tickets; Postgres `CHECK` stops tickets at 1,000 but 604 paid orders get none (604 ERROR "refund required"); verify exit 1 | ✅ |
 | DoD: `loadtest/README.md` with how to run and machine specs | DoD | [`loadtest/README.md`](../../loadtest/README.md) | file present | ✅ |
+
+## RIZ-38 — W5-05 Load test, tuning & hasil di README · 🟡 PR pending
+
+| Requirement | Acceptance criterion | Implementation | Test evidence | Status |
+|---|---|---|---|---|
+| ≥ 3 runs in `loadtest/results/` | AC1 | 12 runs of 5,000 vs 1,000 (3 baseline, 8 with fixes/experiments, 1 ablation) | `loadtest/results/*.summary.json`, `.verify.json` | ✅ |
+| ≥ 2 improvements with measured impact | AC2 | Fix 1 singleflight (W28), fix 2 spread `retry_after` (W29); pool sizes tried and reported as unproven (W30) | `GetEventByID` 4,374 → ~1,160; join p95 server median 2,173 → 691 ms; status p95 median 152 → 14 ms; unit `TestGetEventDetailConcurrentMissesShareOneLoad`, `…CancelledCallerDoesNotFailTheOthers`, `TestSpreadRetryAfter`, `TestWaitingViewSpreadsRetryAfter`; mutations S1–S3, J1–J3 | ✅ |
+| README shows exactly 1,000 sold, reservation p95 & p99, error rate, throughput | AC3 | README § Hasil Load Test (before/after medians, verify output, k6 summary, lessons) + sentence in the first paragraph | file present | ✅ |
+| No oversell in any run | AC4 | `make loadtest-verify` in every run | 12/12 RIZ-38 runs (and `war-5000-a`) pass 9/9 with exactly 1,000 PAID; the only oversell is the deliberate no-Lua experiment (RIZ-37) | ✅ |
+| pprof on a separate, non-public port; CPU & heap during the test | step 2 | `PPROF_ADDR` (W25), `stack.sh profile`, `measure.sh` | `TestPprofOnlyOnItsOwnHandler`, `TestRunPprofServesOnAddrAndStops`, config tests (`:6060`, `0.0.0.0`, private IP, no port rejected); mutations P1–P3; `results/profiles/*.pprof` | ✅ |
+| Dashboard observed during the load test (RIZ-36 AC1) | RIZ-36 | `tools/dashboard_watch.py` | `final-confirm.dashboard.txt`: stock 964 → 0, sold 0 → 1,000, `sold_out` at ~22 s | ✅ |
+| DoD: one sentence of results in README's first paragraph | DoD | README line 8 | file present | ✅ |
 
 ## DoD standar (applies to every issue)
 
