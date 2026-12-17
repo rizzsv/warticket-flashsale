@@ -18,6 +18,8 @@ var (
 	ErrForbidden = errors.New("forbidden: reservation belongs to another user")
 	// ErrInvalidTransition indicates the requested state change is not allowed from the current state.
 	ErrInvalidTransition = errors.New("invalid reservation state transition")
+	// ErrQueueTokenRejected indicates the waiting room admission does not cover this reservation (W5-01).
+	ErrQueueTokenRejected = errors.New("queue token does not admit this reservation")
 )
 
 // CanTransition reports whether moving from state `from` to `to` is allowed by the reservation state machine.

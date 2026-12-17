@@ -54,6 +54,10 @@ func TestParse(t *testing.T) {
 					cfg.MQRetryDelays[2] != 2*time.Minute {
 					t.Errorf("unexpected MQ_RETRY_DELAYS default (W4-06: 5s, 30s, 2m), got %v", cfg.MQRetryDelays)
 				}
+				if cfg.QueueAdmitRate != 50 || cfg.QueueAdmitInterval != time.Second || cfg.QueueAdmissionTTL != 5*time.Minute {
+					t.Errorf("unexpected waiting room defaults (W5-01), got %d %s %s", cfg.QueueAdmitRate, cfg.QueueAdmitInterval,
+						cfg.QueueAdmissionTTL)
+				}
 				if cfg.SweeperInterval != 5*time.Second {
 					t.Errorf("expected SweeperInterval 5s, got %s", cfg.SweeperInterval)
 				}
@@ -302,6 +306,46 @@ func TestParse(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "MQ_RETRY_DELAYS",
+		},
+		{
+			name: "QUEUE_ADMIT_RATE zero",
+			mutate: func(m map[string]string) {
+				m["QUEUE_ADMIT_RATE"] = "0"
+			},
+			wantErr:     true,
+			errContains: "QUEUE_ADMIT_RATE must be between 1 and 100000",
+		},
+		{
+			name: "QUEUE_ADMIT_RATE too high",
+			mutate: func(m map[string]string) {
+				m["QUEUE_ADMIT_RATE"] = "100001"
+			},
+			wantErr:     true,
+			errContains: "QUEUE_ADMIT_RATE must be between 1 and 100000",
+		},
+		{
+			name: "QUEUE_ADMIT_INTERVAL too short",
+			mutate: func(m map[string]string) {
+				m["QUEUE_ADMIT_INTERVAL"] = "5ms"
+			},
+			wantErr:     true,
+			errContains: "QUEUE_ADMIT_INTERVAL must be between 10ms and 1m",
+		},
+		{
+			name: "QUEUE_ADMISSION_TTL too short",
+			mutate: func(m map[string]string) {
+				m["QUEUE_ADMISSION_TTL"] = "5s"
+			},
+			wantErr:     true,
+			errContains: "QUEUE_ADMISSION_TTL must be between 10s and 1h",
+		},
+		{
+			name: "custom waiting room settings",
+			mutate: func(m map[string]string) {
+				m["QUEUE_ADMIT_RATE"] = "250"
+				m["QUEUE_ADMIT_INTERVAL"] = "200ms"
+				m["QUEUE_ADMISSION_TTL"] = "90s"
+			},
 		},
 		{
 			name: "TICKET_EMAIL_LEASE not shorter than the retries",

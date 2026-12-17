@@ -78,6 +78,13 @@ type Config struct {
 	// delay queues (their names carry the delay); messages still waiting in the old ones are delivered as usual.
 	// Their sum must exceed TICKET_EMAIL_LEASE.
 	MQRetryDelays []time.Duration `env:"MQ_RETRY_DELAYS" envSeparator:"," envDefault:"5s,30s,2m"`
+
+	// Waiting room (W5-01). The worker admits QUEUE_ADMIT_RATE users per second per event (admins can override it
+	// per event) every QUEUE_ADMIT_INTERVAL; an admission and its token last QUEUE_ADMISSION_TTL. The rate is an
+	// operational setting tuned in W5-05, not a business rule.
+	QueueAdmitRate     int           `env:"QUEUE_ADMIT_RATE" envDefault:"50"`
+	QueueAdmitInterval time.Duration `env:"QUEUE_ADMIT_INTERVAL" envDefault:"1s"`
+	QueueAdmissionTTL  time.Duration `env:"QUEUE_ADMISSION_TTL" envDefault:"5m"`
 }
 
 const (
@@ -190,6 +197,15 @@ func (c Config) validate() error {
 	if c.SMTPTimeout <= 0 || c.TicketEmailLease <= c.SMTPTimeout {
 		errs = append(errs, fmt.Errorf("SMTP_TIMEOUT must be positive and shorter than TICKET_EMAIL_LEASE, got %s and %s",
 			c.SMTPTimeout, c.TicketEmailLease))
+	}
+	if c.QueueAdmitRate < 1 || c.QueueAdmitRate > 100000 {
+		errs = append(errs, fmt.Errorf("QUEUE_ADMIT_RATE must be between 1 and 100000, got %d", c.QueueAdmitRate))
+	}
+	if c.QueueAdmitInterval < 10*time.Millisecond || c.QueueAdmitInterval > time.Minute {
+		errs = append(errs, fmt.Errorf("QUEUE_ADMIT_INTERVAL must be between 10ms and 1m, got %s", c.QueueAdmitInterval))
+	}
+	if c.QueueAdmissionTTL < 10*time.Second || c.QueueAdmissionTTL > time.Hour {
+		errs = append(errs, fmt.Errorf("QUEUE_ADMISSION_TTL must be between 10s and 1h, got %s", c.QueueAdmissionTTL))
 	}
 	if err := validateRetryDelays(c.MQRetryDelays); err != nil {
 		errs = append(errs, err)
