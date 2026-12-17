@@ -18,6 +18,7 @@ import (
 
 	"github.com/rizzsv/warticket-flashsale/internal/auth"
 	"github.com/rizzsv/warticket-flashsale/internal/catalog"
+	"github.com/rizzsv/warticket-flashsale/internal/dashboard"
 	"github.com/rizzsv/warticket-flashsale/internal/dlq"
 	"github.com/rizzsv/warticket-flashsale/internal/messaging"
 	"github.com/rizzsv/warticket-flashsale/internal/order"
@@ -130,8 +131,13 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 		return nil, err
 	}
 	queueStore := waitingroom.NewStore(d.Redis)
-	queueHandler := waitingroom.NewHandler(
-		waitingroom.NewService(queueStore, queueSigner, catalogSvc, WaitingRoomConfig(cfg), log), log)
+	queueSvc := waitingroom.NewService(queueStore, queueSigner, catalogSvc, WaitingRoomConfig(cfg), log)
+	queueHandler := waitingroom.NewHandler(queueSvc, log)
+	var depths dashboard.DepthReader // a nil *mq.Client must stay a nil interface
+	if d.MQ != nil {
+		depths = d.MQ
+	}
+	dashboardHandler := dashboard.NewHandler(dashboard.NewService(d.Pool, stockStore, queueSvc, depths, d.Redis, log), log)
 
 	resvSvc := reservation.NewService(reservation.NewPostgresRepository(d.Pool), catalogRepo, stockStore, resvLocker,
 		cfg.ReservationTTL, log, reservation.WithExpectedStock(reconciler.ExpectedAvailable),
@@ -187,6 +193,7 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 			broker = d.MQ
 		}
 		dlq.NewHandler(broker, log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
+		dashboardHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
 		webhookHandler.RegisterRoutes(r)
 	}), nil
 }
