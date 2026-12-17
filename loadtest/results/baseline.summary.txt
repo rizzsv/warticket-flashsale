@@ -1,0 +1,8 @@
+run baseline: 5000 buyers, event 8242cdfe-58a6-4d12-a399-784dbf74a66e, 1000 tickets
+reservation_success 1000  checkout_success 1000  sold_out 4000
+http_reqs 41108 (603.8/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 2280.5 ms  p99 2324.0 ms  max 2342.6 ms
+status    p95 151.6 ms  p99 273.5 ms  max 473.9 ms
+reserve   p95 146.8 ms  p99 164.5 ms  max 219.2 ms
+checkout  p95 150.4 ms  p99 254.5 ms  max 261.4 ms
+time_in_queue p50 12233.0 ms  p95 21369.8 ms

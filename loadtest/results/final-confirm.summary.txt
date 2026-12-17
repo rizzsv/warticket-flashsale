@@ -1,0 +1,8 @@
+run final-confirm: 5000 buyers, event 2b714216-8785-4cf2-8357-6ddd83557e6d, 1000 tickets
+reservation_success 1000  checkout_success 1000  sold_out 4000
+http_reqs 49762 (693.6/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 1287.2 ms  p99 1340.7 ms  max 1396.2 ms
+status    p95 20.5 ms  p99 46.5 ms  max 350.8 ms
+reserve   p95 163.9 ms  p99 336.0 ms  max 409.7 ms
+checkout  p95 153.2 ms  p99 199.7 ms  max 232.6 ms
+time_in_queue p50 12119.0 ms  p95 21229.0 ms

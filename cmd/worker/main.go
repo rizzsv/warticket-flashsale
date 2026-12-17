@@ -12,6 +12,7 @@ import (
 
 	"github.com/rizzsv/warticket-flashsale/internal/app"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
+	"github.com/rizzsv/warticket-flashsale/internal/platform/httpserver"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
@@ -70,6 +71,7 @@ func run() error {
 		stop()
 		<-mqDone
 	}()
+	go httpserver.RunPprof(ctx, cfg.PprofAddr, log) // off unless PPROF_ADDR is set (loopback only)
 
 	if err := app.RunWorker(ctx, app.Deps{Config: cfg, Pool: pgPool, Redis: redisClient, MQ: mqClient, Log: log}); err != nil {
 		return err

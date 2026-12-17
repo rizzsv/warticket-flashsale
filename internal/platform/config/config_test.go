@@ -55,7 +55,7 @@ func TestParse(t *testing.T) {
 					t.Errorf("unexpected MQ_RETRY_DELAYS default (W4-06: 5s, 30s, 2m), got %v", cfg.MQRetryDelays)
 				}
 				if cfg.RateLimitReservation.String() != "5/1m0s" || cfg.RateLimitQueueJoin.String() != "10/1m0s" ||
-					cfg.RateLimitCatalog.String() != "60/1m0s" || len(cfg.TrustedProxies) != 0 {
+					cfg.RateLimitCatalog.String() != "60/1m0s" || len(cfg.TrustedProxies) != 0 || cfg.PprofAddr != "" {
 					t.Errorf("unexpected rate limit defaults (RIZ-35: 5/min, 10/min, 60/min, no proxy), got %s %s %s %q",
 						cfg.RateLimitReservation, cfg.RateLimitQueueJoin, cfg.RateLimitCatalog, cfg.TrustedProxies)
 				}
@@ -396,6 +396,49 @@ func TestParse(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "TRUSTED_PROXIES must list CIDR prefixes",
+		},
+		{
+			name: "PPROF_ADDR on every interface",
+			mutate: func(m map[string]string) {
+				m["PPROF_ADDR"] = ":6060"
+			},
+			wantErr:     true,
+			errContains: "PPROF_ADDR must be a loopback host:port",
+		},
+		{
+			name: "PPROF_ADDR on a private address",
+			mutate: func(m map[string]string) {
+				m["PPROF_ADDR"] = "10.0.0.5:6060"
+			},
+			wantErr:     true,
+			errContains: "PPROF_ADDR must be a loopback host:port",
+		},
+		{
+			name: "PPROF_ADDR without a port",
+			mutate: func(m map[string]string) {
+				m["PPROF_ADDR"] = "127.0.0.1"
+			},
+			wantErr:     true,
+			errContains: "PPROF_ADDR must be a loopback host:port",
+		},
+		{
+			name: "PPROF_ADDR on 0.0.0.0",
+			mutate: func(m map[string]string) {
+				m["PPROF_ADDR"] = "0.0.0.0:6060"
+			},
+			wantErr:     true,
+			errContains: "PPROF_ADDR must be a loopback host:port",
+		},
+		{
+			name: "PPROF_ADDR on loopback",
+			mutate: func(m map[string]string) {
+				m["PPROF_ADDR"] = "[::1]:6061"
+			},
+			assertCfg: func(t *testing.T, cfg Config) {
+				if cfg.PprofAddr != "[::1]:6061" {
+					t.Errorf("PPROF_ADDR = %q", cfg.PprofAddr)
+				}
+			},
 		},
 		{
 			name: "custom rate limits and trusted proxies",

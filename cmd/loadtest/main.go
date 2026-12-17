@@ -2,7 +2,8 @@
 //
 //	loadtest migrate apply the migrations to the load-test database (loadtest/stack.sh up, before the API starts)
 //	loadtest seed    migrate the load-test database, create the admin and N buyers, mint their access tokens and
-//	                 create the event through the API; writes loadtest/data/users.json and run.json for k6
+//	                 create the event through the API; writes loadtest/data/users.json and run.json for k6, and
+//	                 admin.json (the admin's token, to watch the dashboard during the run)
 //	loadtest verify  wait for the run to settle, then check that exactly the expected number of tickets was sold
 //	                 and nothing was oversold or issued twice; exits 1 when any check fails
 //

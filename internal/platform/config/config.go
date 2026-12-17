@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
 	"net/netip"
 	"net/url"
@@ -97,6 +98,10 @@ type Config struct {
 	// TrustedProxies are the CIDRs of reverse proxies whose X-Forwarded-For is believed (W5-02). Empty, the client
 	// IP is the TCP peer and X-Forwarded-For is ignored.
 	TrustedProxies []string `env:"TRUSTED_PROXIES" envSeparator:","`
+
+	// PprofAddr turns on net/http/pprof on its own listener (W5-05), e.g. 127.0.0.1:6060. Empty (default): off.
+	// Only a loopback address is accepted: profiles expose internals and must never be public.
+	PprofAddr string `env:"PPROF_ADDR"`
 }
 
 // RateRule is a rate limit read from the environment as "<requests>/<window>", e.g. "5/1m".
@@ -286,6 +291,9 @@ func (c Config) validate() error {
 			errs = append(errs, fmt.Errorf("TRUSTED_PROXIES must list CIDR prefixes such as 10.0.0.0/8, got %q", cidr))
 		}
 	}
+	if c.PprofAddr != "" && !isLoopbackAddr(c.PprofAddr) {
+		errs = append(errs, fmt.Errorf("PPROF_ADDR must be a loopback host:port such as 127.0.0.1:6060 (profiles are never public), got %q", c.PprofAddr))
+	}
 	if err := validateRetryDelays(c.MQRetryDelays); err != nil {
 		errs = append(errs, err)
 	} else if total := sumDurations(c.MQRetryDelays); c.TicketEmailLease >= total {
@@ -362,6 +370,22 @@ func (c Config) EffectiveLogFormat() string {
 		return "text"
 	}
 	return "json"
+}
+
+// isLoopbackAddr reports whether addr is host:port with a loopback host (localhost, 127.0.0.0/8, ::1) and a port.
+func isLoopbackAddr(addr string) bool {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
 }
 
 // HTTPAddr returns the listen address in ":<port>" form.

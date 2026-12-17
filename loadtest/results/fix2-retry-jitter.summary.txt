@@ -1,0 +1,8 @@
+run fix2-retry-jitter: 5000 buyers, event 5e88b73c-0f2d-45d4-a213-3927367292fa, 1000 tickets
+reservation_success 1000  checkout_success 1000  sold_out 4000
+http_reqs 49970 (687.0/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 1270.1 ms  p99 1403.9 ms  max 2123.0 ms
+status    p95 8.2 ms  p99 45.6 ms  max 1176.1 ms
+reserve   p95 208.9 ms  p99 402.1 ms  max 423.7 ms
+checkout  p95 411.8 ms  p99 465.0 ms  max 499.8 ms
+time_in_queue p50 12421.0 ms  p95 20909.7 ms

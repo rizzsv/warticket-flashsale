@@ -82,6 +82,7 @@ func run() error {
 		return err
 	}
 	srv := httpserver.NewServer(cfg.HTTPAddr(), router)
+	go httpserver.RunPprof(ctx, cfg.PprofAddr, log) // off unless PPROF_ADDR is set (loopback only)
 
 	if err := httpserver.Run(ctx, srv, log, cfg.ShutdownTimeout); err != nil {
 		log.Error("http server exited with error", slog.String("error", err.Error()))

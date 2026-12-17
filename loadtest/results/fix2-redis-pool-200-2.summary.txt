@@ -1,0 +1,8 @@
+run fix2-redis-pool-200-2: 5000 buyers, event a95abdc3-08bd-40fc-a1fb-5e226c9dfe36, 1000 tickets
+reservation_success 1000  checkout_success 1000  sold_out 4000
+http_reqs 41380 (597.2/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 1346.2 ms  p99 1448.2 ms  max 1557.9 ms
+status    p95 313.4 ms  p99 628.7 ms  max 915.1 ms
+reserve   p95 158.1 ms  p99 633.5 ms  max 864.5 ms
+checkout  p95 144.5 ms  p99 440.4 ms  max 622.1 ms
+time_in_queue p50 13636.0 ms  p95 23282.7 ms

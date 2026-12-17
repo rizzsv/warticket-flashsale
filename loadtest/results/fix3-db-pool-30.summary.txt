@@ -1,0 +1,8 @@
+run fix3-db-pool-30: 5000 buyers, event 023ee876-3afc-415a-993f-3c0be9d39f00, 1000 tickets
+reservation_success 1000  checkout_success 1000  sold_out 4000
+http_reqs 49351 (695.4/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 1040.6 ms  p99 1116.3 ms  max 1215.9 ms
+status    p95 12.1 ms  p99 50.7 ms  max 215.6 ms
+reserve   p95 224.2 ms  p99 286.1 ms  max 385.6 ms
+checkout  p95 188.0 ms  p99 270.8 ms  max 333.9 ms
+time_in_queue p50 11295.0 ms  p95 20466.0 ms

@@ -35,7 +35,7 @@ sequenceDiagram
 
 | Status | Arti | Isi respons |
 |---|---|---|
-| `WAITING` | Masih antre | `position` (1-based), `estimated_wait_seconds` = ⌈posisi / rate⌉, `retry_after_seconds` + header `Retry-After` (1 s saat giliran dekat, maks 10 s) |
+| `WAITING` | Masih antre | `position` (1-based), `estimated_wait_seconds` = ⌈posisi / rate⌉, `retry_after_seconds` + header `Retry-After` (1 s saat giliran dekat, maks 10 s; diacak dalam [⌈r/2⌉, r], D12) |
 | `ADMITTED` | Lolos; boleh reservasi sekali | `admission_token`, `expires_at` |
 | `SOLD_OUT` | Semua kategori event habis; admission dihentikan | `position` tetap disimpan |
 | `404 NOT_IN_QUEUE` | Belum join, atau admission sudah dipakai/habis | — join lagi (masuk di belakang) |
@@ -55,6 +55,7 @@ sequenceDiagram
 | D9 | Join diterima untuk event `PUBLISHED` yang sale-nya belum berakhir; admission hanya saat sale window aktif | Pembeli boleh antre sebelum jam buka; tidak ada yang lolos sebelum jam buka. |
 | D10 | Join saat sudah di-admit mengembalikan admission yang sama; setelah admission dipakai atau habis, join berikutnya masuk di belakang | Mencegah admission ganda untuk satu user. |
 | D11 | Redis mati saat klaim token → `503 QUEUE_UNAVAILABLE` (fail-closed) | Tanpa Redis keunikan token tidak bisa dijamin, dan stok juga di Redis. |
+| D12 | `retry_after_seconds` diacak seragam dalam [⌈r/2⌉, r] dari nilai dasar r (1 s dekat giliran … 10 s jauh); maksimum tetap 10 s (W5-05) | Pembeli yang join di detik yang sama mendapat r yang sama dan kembali serempak: load test W5-05 melihat ±4.000 polling status sekaligus tiap 10 s, dan reservasi/checkout di gelombang itu sampai 10× lebih lambat. Dengan pengacakan gelombang hilang (polling status p95 8–20 ms di 4/4 run vs 27–475 ms di 8/8 run tanpa). Rata-rata polling naik ±33 % (jeda rata-rata 7,5 s alih-alih 10 s) — ditukar dengan beban yang merata. Acak dari `crypto/rand`, seperti jitter reconnect `mq`. |
 
 ## 4. Kunci Redis
 

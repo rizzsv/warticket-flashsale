@@ -1,0 +1,6 @@
+server-side duration_ms from the API access log
+join      n=  5000 p50=3215 p95=3499 p99=3533 max=4059
+status    n= 30421 p50=1 p95=11 p99=48 max=700
+reserve   n=  1075 p50=154 p95=3177 p99=3262 max=3320
+checkout  n=  1000 p50=183 p95=849 p99=2889 max=2945
+webhook   n=  1112 p50=29 p95=1306 p99=1457 max=1929

@@ -1,0 +1,593 @@
+goroutine profile: total 8300
+3282 @ 0x48ef6e 0x450537 0x48e145 0x5037a7 0x5049ce 0x5049bc 0x5dc365 0x5e8f25 0x724a13 0x496961
+#	0x48e144	internal/poll.runtime_pollWait+0x84		/usr/lib/go-1.26/src/runtime/netpoll.go:351
+#	0x5037a6	internal/poll.(*pollDesc).wait+0x26		/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:84
+#	0x5049cd	internal/poll.(*pollDesc).waitRead+0x2ad	/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:89
+#	0x5049bb	internal/poll.(*FD).Read+0x29b			/usr/lib/go-1.26/src/internal/poll/fd_unix.go:165
+#	0x5dc364	net.(*netFD).Read+0x24				/usr/lib/go-1.26/src/net/fd_posix.go:68
+#	0x5e8f24	net.(*conn).Read+0x44				/usr/lib/go-1.26/src/net/net.go:196
+#	0x724a12	net/http.(*connReader).backgroundRead+0x32	/usr/lib/go-1.26/src/net/http/server.go:702
+
+2339 @ 0x48ef6e 0x46b2c5 0x916385 0x92e956 0x92d3fe 0x92d29d 0x99b46f 0x99b3a5 0x99d989 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0x9a4ee6 0xaa385b 0x9a47a7 0x9a477f 0xd213e5 0xd20548 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x916384	github.com/redis/go-redis/v9/internal.(*FastSemaphore).Acquire+0x184						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/semaphore.go:76
+#	0x92e955	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).waitTurn+0x95						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:948
+#	0x92d3fd	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).getConn+0x11d						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:707
+#	0x92d29c	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).Get+0x1c							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:682
+#	0x99b46e	github.com/redis/go-redis/v9.(*baseClient)._getConn+0x2e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:290
+#	0x99b3a4	github.com/redis/go-redis/v9.(*baseClient).getConn+0x64								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:278
+#	0x99d988	github.com/redis/go-redis/v9.(*baseClient).withConn+0x48							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:667
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0x9a4ee5	github.com/redis/go-redis/v9.cmdable.eval+0x2a5									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:62
+#	0xaa385a	github.com/redis/go-redis/v9.cmdable.EvalSha+0x7a								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:39
+#	0x9a47a6	github.com/redis/go-redis/v9.(*Script).EvalSha+0x86								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:59
+#	0x9a477e	github.com/redis/go-redis/v9.(*Script).Run+0x5e									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:69
+#	0xd213e4	github.com/rizzsv/warticket-flashsale/internal/ratelimit.(*Limiter).Allow+0x264					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/ratelimit.go:76
+#	0xd20547	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0x107				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:41
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+1301 @ 0x48ef6e 0x46c152 0x46c129 0x431352 0x43133b 0x435e96 0x427846 0x48c747 0x474357 0x74b71f 0x74b720 0x725c19 0x72aa94 0x496961
+#	0x74b71e	net/textproto.(*Reader).ReadLine+0xbe	/usr/lib/go-1.26/src/net/textproto/reader.go:45
+#	0x74b71f	net/http.readRequest+0xbf		/usr/lib/go-1.26/src/net/http/request.go:1087
+#	0x725c18	net/http.(*conn).readRequest+0x178	/usr/lib/go-1.26/src/net/http/server.go:998
+#	0x72aa93	net/http.(*conn).serve+0x413		/usr/lib/go-1.26/src/net/http/server.go:1989
+
+595 @ 0x48ef6e 0x46b2c5 0x916385 0x92e956 0x92d3fe 0x92d29d 0x99b46f 0x99b3a5 0x99d989 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0xc38a5c 0xc38948 0xc3e558 0xcec22e 0xceaf0c 0xcf200f 0x72ccc9 0xd20e82 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x916384	github.com/redis/go-redis/v9/internal.(*FastSemaphore).Acquire+0x184						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/semaphore.go:76
+#	0x92e955	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).waitTurn+0x95						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:948
+#	0x92d3fd	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).getConn+0x11d						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:707
+#	0x92d29c	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).Get+0x1c							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:682
+#	0x99b46e	github.com/redis/go-redis/v9.(*baseClient)._getConn+0x2e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:290
+#	0x99b3a4	github.com/redis/go-redis/v9.(*baseClient).getConn+0x64								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:278
+#	0x99d988	github.com/redis/go-redis/v9.(*baseClient).withConn+0x48							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:667
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0xc38a5b	github.com/redis/go-redis/v9.cmdable.Get+0x21b									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/string_commands.go:136
+#	0xc38947	github.com/rizzsv/warticket-flashsale/internal/catalog.(*RedisEventCache).Get+0x107				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/cache.go:40
+#	0xc3e557	github.com/rizzsv/warticket-flashsale/internal/catalog.(*Service).GetEventDetail+0xd7				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/service.go:167
+#	0xcec22d	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Service).Join+0xad					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/service.go:94
+#	0xceaf0b	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).serveView+0x16b				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:66
+#	0xcf200e	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).join+0x4e					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:49
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd20e81	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0xa41				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:62
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+393 @ 0x48ef6e 0x450537 0x48e145 0x5037a7 0x5049ce 0x5049bc 0x5dc365 0x5e8f25 0x724e74 0x6a80e3 0x6a8213 0x72ae73 0x496961
+#	0x48e144	internal/poll.runtime_pollWait+0x84		/usr/lib/go-1.26/src/runtime/netpoll.go:351
+#	0x5037a6	internal/poll.(*pollDesc).wait+0x26		/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:84
+#	0x5049cd	internal/poll.(*pollDesc).waitRead+0x2ad	/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:89
+#	0x5049bb	internal/poll.(*FD).Read+0x29b			/usr/lib/go-1.26/src/internal/poll/fd_unix.go:165
+#	0x5dc364	net.(*netFD).Read+0x24				/usr/lib/go-1.26/src/net/fd_posix.go:68
+#	0x5e8f24	net.(*conn).Read+0x44				/usr/lib/go-1.26/src/net/net.go:196
+#	0x724e73	net/http.(*connReader).Read+0x153		/usr/lib/go-1.26/src/net/http/server.go:812
+#	0x6a80e2	bufio.(*Reader).fill+0x102			/usr/lib/go-1.26/src/bufio/bufio.go:113
+#	0x6a8212	bufio.(*Reader).Peek+0x52			/usr/lib/go-1.26/src/bufio/bufio.go:152
+#	0x72ae72	net/http.(*conn).serve+0x7f2			/usr/lib/go-1.26/src/net/http/server.go:2103
+
+287 @ 0x48ef6e 0x46b2c5 0x916385 0x92e956 0x92d3fe 0x92d29d 0x99b46f 0x99b3a5 0x99d989 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0x9a4ee6 0xaa385b 0x9a47a7 0x9a477f 0xcedce5 0xcec436 0xceaf0c 0xcf200f 0x72ccc9 0xd20e82 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x916384	github.com/redis/go-redis/v9/internal.(*FastSemaphore).Acquire+0x184						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/semaphore.go:76
+#	0x92e955	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).waitTurn+0x95						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:948
+#	0x92d3fd	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).getConn+0x11d						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:707
+#	0x92d29c	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).Get+0x1c							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:682
+#	0x99b46e	github.com/redis/go-redis/v9.(*baseClient)._getConn+0x2e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:290
+#	0x99b3a4	github.com/redis/go-redis/v9.(*baseClient).getConn+0x64								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:278
+#	0x99d988	github.com/redis/go-redis/v9.(*baseClient).withConn+0x48							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:667
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0x9a4ee5	github.com/redis/go-redis/v9.cmdable.eval+0x2a5									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:62
+#	0xaa385a	github.com/redis/go-redis/v9.cmdable.EvalSha+0x7a								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:39
+#	0x9a47a6	github.com/redis/go-redis/v9.(*Script).EvalSha+0x86								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:59
+#	0x9a477e	github.com/redis/go-redis/v9.(*Script).Run+0x5e									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:69
+#	0xcedce4	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Store).Enter+0x5c4					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/store.go:80
+#	0xcec435	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Service).Join+0x2b5				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/service.go:104
+#	0xceaf0b	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).serveView+0x16b				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:66
+#	0xcf200e	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).join+0x4e					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:49
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd20e81	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0xa41				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:62
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+27 @ 0x48ef6e 0x46c152 0x46c129 0x431352 0x43133b 0x435e96 0x427846 0x48c747 0x427925 0x5f02e8 0x5f02d5 0x929c7f 0x9309a5 0x92d673 0x92d29d 0x99b46f 0x99b3a5 0x99d989 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0x9a4ee6 0xaa385b 0x9a47a7 0x9a477f 0xd213e5 0xd20548 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x5f02e7	net.newRawConn+0x27												/usr/lib/go-1.26/src/net/rawconn.go:79
+#	0x5f02d4	net.(*TCPConn).SyscallConn+0x14											/usr/lib/go-1.26/src/net/tcpsock.go:157
+#	0x929c7e	github.com/redis/go-redis/v9/internal/pool.connCheck+0x5e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/conn_check.go:26
+#	0x9309a4	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).isHealthyConn+0x124					/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:1349
+#	0x92d672	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).getConn+0x392						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:746
+#	0x92d29c	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).Get+0x1c							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:682
+#	0x99b46e	github.com/redis/go-redis/v9.(*baseClient)._getConn+0x2e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:290
+#	0x99b3a4	github.com/redis/go-redis/v9.(*baseClient).getConn+0x64								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:278
+#	0x99d988	github.com/redis/go-redis/v9.(*baseClient).withConn+0x48							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:667
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0x9a4ee5	github.com/redis/go-redis/v9.cmdable.eval+0x2a5									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:62
+#	0xaa385a	github.com/redis/go-redis/v9.cmdable.EvalSha+0x7a								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:39
+#	0x9a47a6	github.com/redis/go-redis/v9.(*Script).EvalSha+0x86								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:59
+#	0x9a477e	github.com/redis/go-redis/v9.(*Script).Run+0x5e									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:69
+#	0xd213e4	github.com/rizzsv/warticket-flashsale/internal/ratelimit.(*Limiter).Allow+0x264					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/ratelimit.go:76
+#	0xd20547	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0x107				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:41
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+20 @ 0x48ef6e 0x450537 0x48e145 0x5037a7 0x5049ce 0x5049bc 0x5dc365 0x5e8f25 0x6a80e3 0x6a8213 0x916d45 0x91dc4e 0x9a4474 0x99ea65 0x929447 0x99e95e 0x99da0e 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0xc38a5c 0xc38948 0xc3e558 0xcec22e 0xceaf0c 0xcf200f 0x72ccc9 0xd20e82 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x48e144	internal/poll.runtime_pollWait+0x84										/usr/lib/go-1.26/src/runtime/netpoll.go:351
+#	0x5037a6	internal/poll.(*pollDesc).wait+0x26										/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:84
+#	0x5049cd	internal/poll.(*pollDesc).waitRead+0x2ad									/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:89
+#	0x5049bb	internal/poll.(*FD).Read+0x29b											/usr/lib/go-1.26/src/internal/poll/fd_unix.go:165
+#	0x5dc364	net.(*netFD).Read+0x24												/usr/lib/go-1.26/src/net/fd_posix.go:68
+#	0x5e8f24	net.(*conn).Read+0x44												/usr/lib/go-1.26/src/net/net.go:196
+#	0x6a80e2	bufio.(*Reader).fill+0x102											/usr/lib/go-1.26/src/bufio/bufio.go:113
+#	0x6a8212	bufio.(*Reader).Peek+0x52											/usr/lib/go-1.26/src/bufio/bufio.go:152
+#	0x916d44	github.com/redis/go-redis/v9/internal/proto.(*Reader).PeekReplyType+0x24					/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/proto/reader.go:90
+#	0x91dc4d	github.com/redis/go-redis/v9/push.(*Processor).ProcessPendingNotifications+0x6d					/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/push/processor.go:61
+#	0x9a4473	github.com/redis/go-redis/v9.(*baseClient).processPendingPushNotificationWithReader+0xf3			/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1620
+#	0x99ea64	github.com/redis/go-redis/v9.(*baseClient)._process.func1.2+0x44						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:848
+#	0x929446	github.com/redis/go-redis/v9/internal/pool.(*Conn).WithReader+0x106						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/conn.go:849
+#	0x99e95d	github.com/redis/go-redis/v9.(*baseClient)._process.func1+0x33d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:846
+#	0x99da0d	github.com/redis/go-redis/v9.(*baseClient).withConn+0xcd							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:677
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0xc38a5b	github.com/redis/go-redis/v9.cmdable.Get+0x21b									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/string_commands.go:136
+#	0xc38947	github.com/rizzsv/warticket-flashsale/internal/catalog.(*RedisEventCache).Get+0x107				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/cache.go:40
+#	0xc3e557	github.com/rizzsv/warticket-flashsale/internal/catalog.(*Service).GetEventDetail+0xd7				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/service.go:167
+#	0xcec22d	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Service).Join+0xad					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/service.go:94
+#	0xceaf0b	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).serveView+0x16b				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:66
+#	0xcf200e	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).join+0x4e					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:49
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd20e81	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0xa41				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:62
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+19 @ 0x48ef6e 0x46c152 0x46c129 0x431352 0x43133b 0x435e96 0x427846 0x48c747 0x427925 0x6020a5 0x601f26 0x74ba48 0x725c19 0x72aa94 0x496961
+#	0x6020a4	net/url.parse+0xc4			/usr/lib/go-1.26/src/net/url/url.go:443
+#	0x601f25	net/url.ParseRequestURI+0x25		/usr/lib/go-1.26/src/net/url/url.go:421
+#	0x74ba47	net/http.readRequest+0x3e7		/usr/lib/go-1.26/src/net/http/request.go:1123
+#	0x725c18	net/http.(*conn).readRequest+0x178	/usr/lib/go-1.26/src/net/http/server.go:998
+#	0x72aa93	net/http.(*conn).serve+0x413		/usr/lib/go-1.26/src/net/http/server.go:1989
+
+4 @ 0x48ef6e 0x46c152 0x46c129 0x431352 0x43133b 0x435e96 0x427846 0x48c747 0x427925 0x5e8f94 0x724a13 0x496961
+#	0x5e8f93	net.(*conn).Read+0xb3				/usr/lib/go-1.26/src/net/net.go:198
+#	0x724a12	net/http.(*connReader).backgroundRead+0x32	/usr/lib/go-1.26/src/net/http/server.go:702
+
+4 @ 0x48ef6e 0x4908b3 0x490893 0x49fff3 0x724bf6 0x729f27 0x72ad55 0x496961
+#	0x490892	sync.runtime_notifyListWait+0x192		/usr/lib/go-1.26/src/runtime/sema.go:617
+#	0x49fff2	sync.(*Cond).Wait+0x72				/usr/lib/go-1.26/src/sync/cond.go:71
+#	0x724bf5	net/http.(*connReader).abortPendingRead+0x95	/usr/lib/go-1.26/src/net/http/server.go:750
+#	0x729f26	net/http.(*response).finishRequest+0x86		/usr/lib/go-1.26/src/net/http/server.go:1666
+#	0x72ad54	net/http.(*conn).serve+0x6d4			/usr/lib/go-1.26/src/net/http/server.go:2074
+
+3 @ 0x48ef6e 0x450537 0x48e145 0x5037a7 0x5049ce 0x5049bc 0x5dc365 0x5e8f25 0x6a80e3 0x6a8213 0x916d45 0x91dc4e 0x9a4474 0x99ea65 0x929447 0x99e95e 0x99da0e 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0x9a4ee6 0xaa385b 0x9a47a7 0x9a477f 0xd213e5 0xd20548 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x48e144	internal/poll.runtime_pollWait+0x84										/usr/lib/go-1.26/src/runtime/netpoll.go:351
+#	0x5037a6	internal/poll.(*pollDesc).wait+0x26										/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:84
+#	0x5049cd	internal/poll.(*pollDesc).waitRead+0x2ad									/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:89
+#	0x5049bb	internal/poll.(*FD).Read+0x29b											/usr/lib/go-1.26/src/internal/poll/fd_unix.go:165
+#	0x5dc364	net.(*netFD).Read+0x24												/usr/lib/go-1.26/src/net/fd_posix.go:68
+#	0x5e8f24	net.(*conn).Read+0x44												/usr/lib/go-1.26/src/net/net.go:196
+#	0x6a80e2	bufio.(*Reader).fill+0x102											/usr/lib/go-1.26/src/bufio/bufio.go:113
+#	0x6a8212	bufio.(*Reader).Peek+0x52											/usr/lib/go-1.26/src/bufio/bufio.go:152
+#	0x916d44	github.com/redis/go-redis/v9/internal/proto.(*Reader).PeekReplyType+0x24					/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/proto/reader.go:90
+#	0x91dc4d	github.com/redis/go-redis/v9/push.(*Processor).ProcessPendingNotifications+0x6d					/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/push/processor.go:61
+#	0x9a4473	github.com/redis/go-redis/v9.(*baseClient).processPendingPushNotificationWithReader+0xf3			/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1620
+#	0x99ea64	github.com/redis/go-redis/v9.(*baseClient)._process.func1.2+0x44						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:848
+#	0x929446	github.com/redis/go-redis/v9/internal/pool.(*Conn).WithReader+0x106						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/conn.go:849
+#	0x99e95d	github.com/redis/go-redis/v9.(*baseClient)._process.func1+0x33d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:846
+#	0x99da0d	github.com/redis/go-redis/v9.(*baseClient).withConn+0xcd							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:677
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0x9a4ee5	github.com/redis/go-redis/v9.cmdable.eval+0x2a5									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:62
+#	0xaa385a	github.com/redis/go-redis/v9.cmdable.EvalSha+0x7a								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:39
+#	0x9a47a6	github.com/redis/go-redis/v9.(*Script).EvalSha+0x86								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:59
+#	0x9a477e	github.com/redis/go-redis/v9.(*Script).Run+0x5e									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:69
+#	0xd213e4	github.com/rizzsv/warticket-flashsale/internal/ratelimit.(*Limiter).Allow+0x264					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/ratelimit.go:76
+#	0xd20547	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0x107				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:41
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+3 @ 0x48ef6e 0x46c152 0x46c129 0x431352 0x43133b 0x435e96 0x427846 0x48c747 0x427925 0x5f02e8 0x5f02d5 0x929c7f 0x9309a5 0x92d673 0x92d29d 0x99b46f 0x99b3a5 0x99d989 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0xc38a5c 0xc38948 0xc3e558 0xcec22e 0xceaf0c 0xcf200f 0x72ccc9 0xd20e82 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x5f02e7	net.newRawConn+0x27												/usr/lib/go-1.26/src/net/rawconn.go:79
+#	0x5f02d4	net.(*TCPConn).SyscallConn+0x14											/usr/lib/go-1.26/src/net/tcpsock.go:157
+#	0x929c7e	github.com/redis/go-redis/v9/internal/pool.connCheck+0x5e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/conn_check.go:26
+#	0x9309a4	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).isHealthyConn+0x124					/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:1349
+#	0x92d672	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).getConn+0x392						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:746
+#	0x92d29c	github.com/redis/go-redis/v9/internal/pool.(*ConnPool).Get+0x1c							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/pool.go:682
+#	0x99b46e	github.com/redis/go-redis/v9.(*baseClient)._getConn+0x2e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:290
+#	0x99b3a4	github.com/redis/go-redis/v9.(*baseClient).getConn+0x64								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:278
+#	0x99d988	github.com/redis/go-redis/v9.(*baseClient).withConn+0x48							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:667
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0xc38a5b	github.com/redis/go-redis/v9.cmdable.Get+0x21b									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/string_commands.go:136
+#	0xc38947	github.com/rizzsv/warticket-flashsale/internal/catalog.(*RedisEventCache).Get+0x107				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/cache.go:40
+#	0xc3e557	github.com/rizzsv/warticket-flashsale/internal/catalog.(*Service).GetEventDetail+0xd7				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/service.go:167
+#	0xcec22d	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Service).Join+0xad					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/service.go:94
+#	0xceaf0b	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).serveView+0x16b				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:66
+#	0xcf200e	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).join+0x4e					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:49
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd20e81	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0xa41				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:62
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+3 @ 0x48ef6e 0x46c152 0x46c129 0x431352 0x43133b 0x435e96 0x427846 0x48c747 0x491449 0x918306 0x917b66 0x94687b 0x99eb04 0x929447 0x99e95e 0x99da0e 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0x9a4ee6 0xaa385b 0x9a47a7 0x9a477f 0xcedce5 0xcec436 0xceaf0c 0xcf200f 0x72ccc9 0xd20e82 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x918305	github.com/redis/go-redis/v9/internal/proto.(*Reader).readSlice+0x45						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/proto/reader.go:344
+#	0x917b65	github.com/redis/go-redis/v9/internal/proto.(*Reader).ReadReply+0x265						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/proto/reader.go:274
+#	0x94687a	github.com/redis/go-redis/v9.(*Cmd).readReply+0x1a								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/command.go:709
+#	0x99eb03	github.com/redis/go-redis/v9.(*baseClient)._process.func1.2+0xe3						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:851
+#	0x929446	github.com/redis/go-redis/v9/internal/pool.(*Conn).WithReader+0x106						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/conn.go:849
+#	0x99e95d	github.com/redis/go-redis/v9.(*baseClient)._process.func1+0x33d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:846
+#	0x99da0d	github.com/redis/go-redis/v9.(*baseClient).withConn+0xcd							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:677
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0x9a4ee5	github.com/redis/go-redis/v9.cmdable.eval+0x2a5									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:62
+#	0xaa385a	github.com/redis/go-redis/v9.cmdable.EvalSha+0x7a								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:39
+#	0x9a47a6	github.com/redis/go-redis/v9.(*Script).EvalSha+0x86								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:59
+#	0x9a477e	github.com/redis/go-redis/v9.(*Script).Run+0x5e									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:69
+#	0xcedce4	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Store).Enter+0x5c4					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/store.go:80
+#	0xcec435	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Service).Join+0x2b5				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/service.go:104
+#	0xceaf0b	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).serveView+0x16b				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:66
+#	0xcf200e	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).join+0x4e					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:49
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd20e81	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0xa41				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:62
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+2 @ 0x48ef6e 0x450537 0x48e145 0x5037a7 0x50882c 0x50881a 0x5de0a9 0x5f1f7b 0x5f1210 0x7305ac 0xd1f4f3 0x496961
+#	0x48e144	internal/poll.runtime_pollWait+0x84								/usr/lib/go-1.26/src/runtime/netpoll.go:351
+#	0x5037a6	internal/poll.(*pollDesc).wait+0x26								/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:84
+#	0x50882b	internal/poll.(*pollDesc).waitRead+0x28b							/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:89
+#	0x508819	internal/poll.(*FD).Accept+0x279								/usr/lib/go-1.26/src/internal/poll/fd_unix.go:613
+#	0x5de0a8	net.(*netFD).accept+0x28									/usr/lib/go-1.26/src/net/fd_unix.go:150
+#	0x5f1f7a	net.(*TCPListener).accept+0x1a									/usr/lib/go-1.26/src/net/tcpsock_posix.go:159
+#	0x5f120f	net.(*TCPListener).Accept+0x2f									/usr/lib/go-1.26/src/net/tcpsock.go:387
+#	0x7305ab	net/http.(*Server).Serve+0x30b									/usr/lib/go-1.26/src/net/http/server.go:3434
+#	0xd1f4f2	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.RunListener.func1+0x112	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:103
+
+2 @ 0x496961
+
+2 @ 0x4af825 0x4ade98 0x50493d 0x504925 0x504861 0x5dc365 0x5e8f25 0x6a80e3 0x6a8213 0x916d45 0x91dc4e 0x9a4474 0x99ea65 0x929447 0x99e95e 0x99da0e 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0xc38a5c 0xc38948 0xc3e558 0xcec22e 0xceaf0c 0xcf200f 0x72ccc9 0xd20e82 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x4af824	syscall.Syscall+0x24												/usr/lib/go-1.26/src/syscall/syscall_linux.go:74
+#	0x4ade97	syscall.read+0x37												/usr/lib/go-1.26/src/syscall/zsyscall_linux_amd64.go:736
+#	0x50493c	syscall.Read+0x21c												/usr/lib/go-1.26/src/syscall/syscall_unix.go:183
+#	0x504924	internal/poll.ignoringEINTRIO+0x204										/usr/lib/go-1.26/src/internal/poll/fd_unix.go:738
+#	0x504860	internal/poll.(*FD).Read+0x140											/usr/lib/go-1.26/src/internal/poll/fd_unix.go:161
+#	0x5dc364	net.(*netFD).Read+0x24												/usr/lib/go-1.26/src/net/fd_posix.go:68
+#	0x5e8f24	net.(*conn).Read+0x44												/usr/lib/go-1.26/src/net/net.go:196
+#	0x6a80e2	bufio.(*Reader).fill+0x102											/usr/lib/go-1.26/src/bufio/bufio.go:113
+#	0x6a8212	bufio.(*Reader).Peek+0x52											/usr/lib/go-1.26/src/bufio/bufio.go:152
+#	0x916d44	github.com/redis/go-redis/v9/internal/proto.(*Reader).PeekReplyType+0x24					/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/proto/reader.go:90
+#	0x91dc4d	github.com/redis/go-redis/v9/push.(*Processor).ProcessPendingNotifications+0x6d					/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/push/processor.go:61
+#	0x9a4473	github.com/redis/go-redis/v9.(*baseClient).processPendingPushNotificationWithReader+0xf3			/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1620
+#	0x99ea64	github.com/redis/go-redis/v9.(*baseClient)._process.func1.2+0x44						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:848
+#	0x929446	github.com/redis/go-redis/v9/internal/pool.(*Conn).WithReader+0x106						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/conn.go:849
+#	0x99e95d	github.com/redis/go-redis/v9.(*baseClient)._process.func1+0x33d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:846
+#	0x99da0d	github.com/redis/go-redis/v9.(*baseClient).withConn+0xcd							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:677
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0xc38a5b	github.com/redis/go-redis/v9.cmdable.Get+0x21b									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/string_commands.go:136
+#	0xc38947	github.com/rizzsv/warticket-flashsale/internal/catalog.(*RedisEventCache).Get+0x107				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/cache.go:40
+#	0xc3e557	github.com/rizzsv/warticket-flashsale/internal/catalog.(*Service).GetEventDetail+0xd7				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/service.go:167
+#	0xcec22d	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Service).Join+0xad					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/service.go:94
+#	0xceaf0b	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).serveView+0x16b				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:66
+#	0xcf200e	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).join+0x4e					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:49
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd20e81	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0xa41				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:62
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+2 @ 0x4eaf2d 0x53c09b 0x537734 0x536ebe 0x536a99 0xc280b5 0x53c31e 0x537734 0x539165 0x53765e 0x536ebe 0x536a99 0xc26135 0xc25847 0xc26954 0xc31b1d 0xd3e026 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x4eaf2c	reflect.Value.SetString+0x10c											/usr/lib/go-1.26/src/reflect/value.go:2315
+#	0x53c09a	encoding/json.(*decodeState).literalStore+0x20ba								/usr/lib/go-1.26/src/encoding/json/decode.go:983
+#	0x537733	encoding/json.(*decodeState).value+0x113									/usr/lib/go-1.26/src/encoding/json/decode.go:394
+#	0x536ebd	encoding/json.(*decodeState).unmarshal+0x11d									/usr/lib/go-1.26/src/encoding/json/decode.go:183
+#	0x536a98	encoding/json.Unmarshal+0xf8											/usr/lib/go-1.26/src/encoding/json/decode.go:113
+#	0xc280b4	github.com/golang-jwt/jwt/v5.(*NumericDate).UnmarshalJSON+0x54							/home/vaaleant/go/pkg/mod/github.com/golang-jwt/jwt/v5@v5.4.0/types.go:86
+#	0x53c31d	encoding/json.(*decodeState).literalStore+0x233d								/usr/lib/go-1.26/src/encoding/json/decode.go:866
+#	0x537733	encoding/json.(*decodeState).value+0x113									/usr/lib/go-1.26/src/encoding/json/decode.go:394
+#	0x539164	encoding/json.(*decodeState).object+0xd64									/usr/lib/go-1.26/src/encoding/json/decode.go:767
+#	0x53765d	encoding/json.(*decodeState).value+0x3d										/usr/lib/go-1.26/src/encoding/json/decode.go:380
+#	0x536ebd	encoding/json.(*decodeState).unmarshal+0x11d									/usr/lib/go-1.26/src/encoding/json/decode.go:183
+#	0x536a98	encoding/json.Unmarshal+0xf8											/usr/lib/go-1.26/src/encoding/json/decode.go:113
+#	0xc26134	github.com/golang-jwt/jwt/v5.(*Parser).ParseUnverified+0x374							/home/vaaleant/go/pkg/mod/github.com/golang-jwt/jwt/v5@v5.4.0/parser.go:171
+#	0xc25846	github.com/golang-jwt/jwt/v5.(*Parser).ParseWithClaims+0x46							/home/vaaleant/go/pkg/mod/github.com/golang-jwt/jwt/v5@v5.4.0/parser.go:59
+#	0xc26953	github.com/golang-jwt/jwt/v5.ParseWithClaims+0xd3								/home/vaaleant/go/pkg/mod/github.com/golang-jwt/jwt/v5@v5.4.0/parser.go:275
+#	0xc31b1c	github.com/rizzsv/warticket-flashsale/internal/auth.(*TokenManager).Verify+0x1bc				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/jwt.go:94
+#	0xd3e025	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x185				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:41
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+1 @ 0x424ca9 0x491258 0x569f13 0x496961
+#	0x491257	os/signal.signal_recv+0x97	/usr/lib/go-1.26/src/runtime/sigqueue.go:152
+#	0x569f12	os/signal.loop+0x12		/usr/lib/go-1.26/src/os/signal/signal_unix.go:23
+
+1 @ 0x44cff1 0x48dd9d 0xcbd8d1 0xcbd705 0xcba589 0xcd482a 0xcd52ba 0x72ccc9 0x72eac7 0x74c0ae 0x72ad10 0x496961
+#	0xcbd8d0	runtime/pprof.writeRuntimeProfile+0xb0	/usr/lib/go-1.26/src/runtime/pprof/pprof.go:851
+#	0xcbd704	runtime/pprof.writeGoroutine+0x44	/usr/lib/go-1.26/src/runtime/pprof/pprof.go:784
+#	0xcba588	runtime/pprof.(*Profile).WriteTo+0x148	/usr/lib/go-1.26/src/runtime/pprof/pprof.go:408
+#	0xcd4829	net/http/pprof.handler.ServeHTTP+0x529	/usr/lib/go-1.26/src/net/http/pprof/pprof.go:273
+#	0xcd52b9	net/http/pprof.Index+0xd9		/usr/lib/go-1.26/src/net/http/pprof/pprof.go:397
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28	/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x72eac6	net/http.(*ServeMux).ServeHTTP+0x1c6	/usr/lib/go-1.26/src/net/http/server.go:2828
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d	/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f		/usr/lib/go-1.26/src/net/http/server.go:2067
+
+1 @ 0x48ef6e 0x450537 0x48e145 0x5037a7 0x5049ce 0x5049bc 0x5dc365 0x5e8f25 0x6a8617 0x4f91ae 0xc8ceaf 0xc8ce73 0xc894ec 0x496961
+#	0x48e144	internal/poll.runtime_pollWait+0x84				/usr/lib/go-1.26/src/runtime/netpoll.go:351
+#	0x5037a6	internal/poll.(*pollDesc).wait+0x26				/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:84
+#	0x5049cd	internal/poll.(*pollDesc).waitRead+0x2ad			/usr/lib/go-1.26/src/internal/poll/fd_poll_runtime.go:89
+#	0x5049bb	internal/poll.(*FD).Read+0x29b					/usr/lib/go-1.26/src/internal/poll/fd_unix.go:165
+#	0x5dc364	net.(*netFD).Read+0x24						/usr/lib/go-1.26/src/net/fd_posix.go:68
+#	0x5e8f24	net.(*conn).Read+0x44						/usr/lib/go-1.26/src/net/net.go:196
+#	0x6a8616	bufio.(*Reader).Read+0x196					/usr/lib/go-1.26/src/bufio/bufio.go:245
+#	0x4f91ad	io.ReadAtLeast+0x8d						/usr/lib/go-1.26/src/io/io.go:335
+#	0xc8ceae	io.ReadFull+0x4e						/usr/lib/go-1.26/src/io/io.go:354
+#	0xc8ce72	github.com/rabbitmq/amqp091-go.(*reader).ReadFrame+0x12		/home/vaaleant/go/pkg/mod/github.com/rabbitmq/amqp091-go@v1.10.0/read.go:49
+#	0xc894eb	github.com/rabbitmq/amqp091-go.(*Connection).reader+0x20b	/home/vaaleant/go/pkg/mod/github.com/rabbitmq/amqp091-go@v1.10.0/connection.go:757
+
+1 @ 0x48ef6e 0x46b2c5 0x56995c 0x496961
+#	0x56995b	os/signal.NotifyContext.func1+0x7b	/usr/lib/go-1.26/src/os/signal/signal.go:292
+
+1 @ 0x48ef6e 0x46b2c5 0x90e108 0x90cc1d 0x496961
+#	0x90e107	github.com/jackc/pgx/v5/pgxpool.(*Pool).backgroundHealthCheck+0xc7	/home/vaaleant/go/pkg/mod/github.com/jackc/pgx/v5@v5.9.2/pgxpool/pool.go:495
+#	0x90cc1c	github.com/jackc/pgx/v5/pgxpool.NewWithConfig.func5+0x3c		/home/vaaleant/go/pkg/mod/github.com/jackc/pgx/v5@v5.9.2/pgxpool/pool.go:338
+
+1 @ 0x48ef6e 0x46b2c5 0xc89830 0x496961
+#	0xc8982f	github.com/rabbitmq/amqp091-go.(*Connection).heartbeater+0x18f	/home/vaaleant/go/pkg/mod/github.com/rabbitmq/amqp091-go@v1.10.0/connection.go:792
+
+1 @ 0x48ef6e 0x46b2c5 0xc9f285 0xd403af 0x496961
+#	0xc9f284	github.com/rizzsv/warticket-flashsale/internal/platform/mq.(*Client).Run+0x2e4	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/mq/mq.go:130
+#	0xd403ae	main.run.func2+0x4e								/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/cmd/api/main.go:73
+
+1 @ 0x48ef6e 0x46b2c5 0xc9f9b1 0x496961
+#	0xc9f9b0	github.com/rizzsv/warticket-flashsale/internal/platform/mq.(*Client).connect.func2+0x70	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/mq/mq.go:175
+
+1 @ 0x48ef6e 0x46b2c5 0xd1f0d5 0xd1eefa 0xd1d148 0x496961
+#	0xd1f0d4	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.RunListener+0x194	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:110
+#	0xd1eef9	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.Run+0x79		/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:94
+#	0xd1d147	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.RunPprof+0x1a7	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/pprof.go:31
+
+1 @ 0x48ef6e 0x46b2c5 0xd1f0d5 0xd1eefa 0xd40096 0xd3f5d3 0x457ab5 0x496961
+#	0xd1f0d4	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.RunListener+0x194	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:110
+#	0xd1eef9	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.Run+0x79		/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:94
+#	0xd40095	main.run+0xa55										/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/cmd/api/main.go:87
+#	0xd3f5d2	main.main+0x12										/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/cmd/api/main.go:22
+#	0x457ab4	runtime.main+0x2d4									/usr/lib/go-1.26/src/runtime/proc.go:290
+
+1 @ 0x48ef6e 0x46c152 0x46c129 0x431352 0x43133b 0x435e96 0x427846 0x48c747 0x491449 0x9180b0 0x918f78 0x94907b 0x99eb04 0x929447 0x99e95e 0x99da0e 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0xc38a5c 0xc38948 0xc3e558 0xcec22e 0xceaf0c 0xcf200f 0x72ccc9 0xd20e82 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x9180af	github.com/redis/go-redis/v9/internal/proto.(*Reader).readStringReply+0x4f					/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/proto/reader.go:318
+#	0x918f77	github.com/redis/go-redis/v9/internal/proto.(*Reader).ReadString+0xd7						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/proto/reader.go:477
+#	0x94907a	github.com/redis/go-redis/v9.(*StringCmd).readReply+0x1a							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/command.go:1305
+#	0x99eb03	github.com/redis/go-redis/v9.(*baseClient)._process.func1.2+0xe3						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:851
+#	0x929446	github.com/redis/go-redis/v9/internal/pool.(*Conn).WithReader+0x106						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/conn.go:849
+#	0x99e95d	github.com/redis/go-redis/v9.(*baseClient)._process.func1+0x33d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:846
+#	0x99da0d	github.com/redis/go-redis/v9.(*baseClient).withConn+0xcd							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:677
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0xc38a5b	github.com/redis/go-redis/v9.cmdable.Get+0x21b									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/string_commands.go:136
+#	0xc38947	github.com/rizzsv/warticket-flashsale/internal/catalog.(*RedisEventCache).Get+0x107				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/cache.go:40
+#	0xc3e557	github.com/rizzsv/warticket-flashsale/internal/catalog.(*Service).GetEventDetail+0xd7				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/catalog/service.go:167
+#	0xcec22d	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Service).Join+0xad					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/service.go:94
+#	0xceaf0b	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).serveView+0x16b				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:66
+#	0xcf200e	github.com/rizzsv/warticket-flashsale/internal/waitingroom.(*Handler).join+0x4e					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/waitingroom/handler.go:49
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd20e81	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0xa41				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:62
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+
+1 @ 0x48ef6e 0x46c152 0x46c129 0x431352 0x43133b 0x435e96 0x427846 0x48c747 0x491449 0x918306 0x917b66 0x94687b 0x99eb04 0x929447 0x99e95e 0x99da0e 0x99e56f 0x99dbea 0x9a18be 0x9a18a3 0x9a4ee6 0xaa385b 0x9a47a7 0x9a477f 0xd213e5 0xd20548 0x72ccc9 0xd3e122 0x72ccc9 0x775866 0x7791df 0x72ccc9 0xd1e1b0 0x72ccc9 0xd1e945 0x72ccc9 0xcd9e15 0x72ccc9 0xcdd3a6 0x72ccc9 0x7769c2 0x74c0ae 0x72ad10 0x496961
+#	0x918305	github.com/redis/go-redis/v9/internal/proto.(*Reader).readSlice+0x45						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/proto/reader.go:344
+#	0x917b65	github.com/redis/go-redis/v9/internal/proto.(*Reader).ReadReply+0x265						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/proto/reader.go:274
+#	0x94687a	github.com/redis/go-redis/v9.(*Cmd).readReply+0x1a								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/command.go:709
+#	0x99eb03	github.com/redis/go-redis/v9.(*baseClient)._process.func1.2+0xe3						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:851
+#	0x929446	github.com/redis/go-redis/v9/internal/pool.(*Conn).WithReader+0x106						/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/internal/pool/conn.go:849
+#	0x99e95d	github.com/redis/go-redis/v9.(*baseClient)._process.func1+0x33d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:846
+#	0x99da0d	github.com/redis/go-redis/v9.(*baseClient).withConn+0xcd							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:677
+#	0x99e56e	github.com/redis/go-redis/v9.(*baseClient)._process+0x10e							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:822
+#	0x99dbe9	github.com/redis/go-redis/v9.(*baseClient).process+0x109							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:702
+#	0x9a18bd	github.com/redis/go-redis/v9.(*hooksMixin).processHook+0x3d							/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:205
+#	0x9a18a2	github.com/redis/go-redis/v9.(*Client).Process+0x22								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/redis.go:1293
+#	0x9a4ee5	github.com/redis/go-redis/v9.cmdable.eval+0x2a5									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:62
+#	0xaa385a	github.com/redis/go-redis/v9.cmdable.EvalSha+0x7a								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/scripting_commands.go:39
+#	0x9a47a6	github.com/redis/go-redis/v9.(*Script).EvalSha+0x86								/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:59
+#	0x9a477e	github.com/redis/go-redis/v9.(*Script).Run+0x5e									/home/vaaleant/go/pkg/mod/github.com/redis/go-redis/v9@v9.18.0/script.go:69
+#	0xd213e4	github.com/rizzsv/warticket-flashsale/internal/ratelimit.(*Limiter).Allow+0x264					/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/ratelimit.go:76
+#	0xd20547	github.com/rizzsv/warticket-flashsale/internal/ratelimit.Middleware.func1.1+0x107				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/ratelimit/middleware.go:41
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd3e121	github.com/rizzsv/warticket-flashsale/internal/app.NewAPI.RequireAuth.func6.1+0x281				/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/auth/middleware.go:47
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x775865	github.com/go-chi/chi/v5.(*ChainHandler).ServeHTTP+0x25								/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/chain.go:31
+#	0x7791de	github.com/go-chi/chi/v5.(*Mux).routeHTTP+0x4fe									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:491
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e1af	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.recovererMiddleware.func5.1+0xef	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:186
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xd1e944	github.com/rizzsv/warticket-flashsale/internal/platform/httpserver.NewRouter.accessLogMiddleware.func4.1+0x124	/mnt/d/Dev/learning 2026 (portofolio)/warticket-flashsale/internal/platform/httpserver/server.go:146
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcd9e14	github.com/go-chi/chi/v5/middleware.ClientIPFromXFF.func1.1+0x2b4						/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/client_ip.go:147
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0xcdd3a5	github.com/go-chi/chi/v5/middleware.RequestID.func1+0x245							/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/middleware/request_id.go:76
+#	0x72ccc8	net/http.HandlerFunc.ServeHTTP+0x28										/usr/lib/go-1.26/src/net/http/server.go:2286
+#	0x7769c1	github.com/go-chi/chi/v5.(*Mux).ServeHTTP+0x321									/home/vaaleant/go/pkg/mod/github.com/go-chi/chi/v5@v5.5.0/mux.go:90
+#	0x74c0ad	net/http.serverHandler.ServeHTTP+0x8d										/usr/lib/go-1.26/src/net/http/server.go:3311
+#	0x72ad0f	net/http.(*conn).serve+0x68f											/usr/lib/go-1.26/src/net/http/server.go:2067
+

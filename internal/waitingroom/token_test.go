@@ -180,3 +180,48 @@ func TestEstimatedWaitAndRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+// W5-05: buyers who joined together must not all come back in the same second.
+func TestSpreadRetryAfter(t *testing.T) {
+	lowest := func(int) int { return 0 }
+	highest := func(n int) int { return n - 1 }
+	for r, want := range map[int][2]int{1: {1, 1}, 2: {1, 2}, 5: {3, 5}, 10: {5, 10}} {
+		if lo, hi := SpreadRetryAfter(r, lowest), SpreadRetryAfter(r, highest); lo != want[0] || hi != want[1] {
+			t.Errorf("SpreadRetryAfter(%d) spans [%d, %d], want %v", r, lo, hi, want)
+		}
+	}
+	if got := SpreadRetryAfter(10, nil); got != 10 {
+		t.Errorf("without a source of randomness = %d, want 10", got)
+	}
+	// With the real source: always inside [5, 10], never above the 10 s cap, and actually spread.
+	seen := map[int]int{}
+	for range 3000 {
+		v := SpreadRetryAfter(10, cryptoIntN)
+		if v < 5 || v > 10 {
+			t.Fatalf("SpreadRetryAfter(10) = %d, outside [5, 10]", v)
+		}
+		seen[v]++
+	}
+	for v := 5; v <= 10; v++ {
+		if seen[v] < 300 { // expected 500 each
+			t.Errorf("value %d seen %d times in 3000: not uniform (%v)", v, seen[v], seen)
+		}
+	}
+}
+
+// The waiting view must hand out the spread value, not the bare one (W5-05).
+func TestWaitingViewSpreadsRetryAfter(t *testing.T) {
+	far := Place{InQueue: true, Position: 4000} // 80 s at 50/s → RetryAfter 10
+	for draw, want := range map[int]int{0: 5, 5: 10} {
+		s := &Service{cfg: Config{DefaultAdmitRate: 50}, intn: func(int) int { return draw }}
+		v, err := s.view(uuid.New(), uuid.New(), far)
+		if err != nil || v.Status != StatusWaiting || v.RetryAfterSeconds != want || v.EstimatedWaitSeconds != 80 {
+			t.Errorf("draw %d: %+v, %v; want WAITING, retry_after %d, wait 80", draw, v, err, want)
+		}
+	}
+	near := Place{InQueue: true, Position: 10} // 1 s → always 1
+	s := &Service{cfg: Config{DefaultAdmitRate: 50}, intn: func(n int) int { return n - 1 }}
+	if v, err := s.view(uuid.New(), uuid.New(), near); err != nil || v.RetryAfterSeconds != 1 {
+		t.Errorf("near the head: retry_after %d, %v; want 1", v.RetryAfterSeconds, err)
+	}
+}

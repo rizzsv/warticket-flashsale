@@ -1,0 +1,19 @@
+2-second windows from the first join: count and max server-side ms per endpoint
+t=  0s join:5000 max666 status:152 max200 reserve:4 max413 
+t=  2s status:471 max5 reserve:122 max613 checkout:126 max211 webhook:58 max64 
+t=  4s status:623 max6 reserve:71 max32 checkout:71 max39 webhook:100 max53 
+t=  6s status:1914 max14 reserve:97 max113 checkout:97 max134 webhook:93 max201 
+t=  8s status:1916 max58 reserve:99 max162 checkout:99 max147 webhook:103 max177 
+t= 10s status:2032 max24 reserve:111 max54 checkout:111 max75 webhook:112 max72 
+t= 12s status:1081 max32 reserve:114 max143 checkout:114 max166 webhook:107 max405 
+t= 14s status:1524 max45 reserve:114 max130 checkout:114 max150 webhook:135 max702 
+t= 16s status:1740 max41 reserve:102 max120 checkout:102 max128 webhook:127 max275 
+t= 18s status:1479 max20 reserve:100 max77 checkout:100 max56 webhook:110 max130 
+t= 20s status:1376 max38 reserve:140 max95 checkout:66 max167 webhook:105 max188 
+t= 22s status:1412 max7 webhook:44 max10 
+t= 24s status:1555 max5 webhook:6 max15 
+t= 26s status:1432 max33 
+t= 28s status:1451 max5 
+t= 30s status:1517 max7 
+t= 32s status:1497 max10 
+t= 34s status:1447 max8 
