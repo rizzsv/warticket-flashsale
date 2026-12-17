@@ -1,0 +1,8 @@
+run experiment-no-lua: 5000 buyers, event 7e48d0c4-d02e-4480-9c2b-7f9d32467725, 1000 tickets
+reservation_success 1604  checkout_success 1604  sold_out 3396
+http_reqs 45405 (569.9/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 1081.4 ms  p99 1429.7 ms  max 1524.7 ms
+status    p95 644.8 ms  p99 1270.9 ms  max 2196.1 ms
+reserve   p95 169.5 ms  p99 267.1 ms  max 355.0 ms
+checkout  p95 143.0 ms  p99 167.1 ms  max 186.8 ms
+time_in_queue p50 18309.5 ms  p95 33410.5 ms

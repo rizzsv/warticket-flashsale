@@ -5,7 +5,7 @@
 | RIZ-34 | W5-01 Waiting room virtual dengan token giliran | ✅ Done (PR #30, squash-merge) |
 | RIZ-35 | W5-02 Rate limiting token bucket di Redis | ✅ Done (PR #31, squash-merge) |
 | RIZ-36 | W5-03 Dashboard admin | ✅ Done (PR #32, squash-merge) |
-| RIZ-37 | W5-04 Skrip load test k6 | ⬜ Backlog |
+| RIZ-37 | W5-04 Skrip load test k6 | 🟡 PR pending |
 | RIZ-38 | W5-05 Load test, tuning & hasil di README | ⬜ Backlog |
 
 ## RIZ-34 — W5-01 Waiting room virtual dengan token giliran
@@ -147,3 +147,65 @@ dikembalikan byte-identik (`cmp`).
   admin, polling 2 s; nilai di tiga polling berurutan: stok 27 → 20 → 14, terjual 18 → 25 → 27, HELD 38 → 38 → 43,
   antre 38 → 33 → 28; 0 error di console. API/worker/paysim lokal dihentikan per PID; 0 ERROR, 0 token, 0
   kredensial/secret di log.
+
+## RIZ-37 — W5-04 Skrip load test k6
+
+- **Branch:** `rizqsyafriano/riz-37-w5-04-skrip-load-test-k6-5000-user` (dari `main` `44ef269`)
+- **Linear:** Backlog → In Progress
+- **Kode:** `cmd/loadtest` (`migrate`, `seed`, `verify`; menolak DB selain `warticket_loadtest` di loopback),
+  `loadtest/war.js`, `loadtest/docker-compose.yml` (project `warticket-loadtest`, Postgres di tmpfs),
+  `loadtest/loadtest.env`, `loadtest/stack.sh`, target Makefile `loadtest-*`, `.gitignore` (`loadtest/.bin`,
+  `.run`, `data`). Tidak ada perubahan pada kode aplikasi atau migrasi.
+- **k6:** v2.4.0, binary disalin dari `grafana/k6@sha256:d41bb79c…` ke `loadtest/.bin/` (tanpa instalasi global).
+- **Keputusan:** W17–W24 di matrix.
+
+### Run
+
+Semua di laptop yang sama (Ryzen 7 7735HS, WSL2 6 CPU / 4 GB, swap 2 GB), stack dev tetap menyala.
+
+| Run | Pembeli / tiket | Hasil | Verify |
+|---|---|---|---|
+| `smoke-100` | 100 / 1.000 | 100 reservasi + checkout, 0 % unexpected | ❌ (memang: 100 dari 1.000), exit 1 |
+| `dev-500` | 500 / 100 | 100 + 100, 400 sold out, 0 % unexpected, p95 reserve 186 ms; k6 puncak 204 MiB | ✅ 9/9 |
+| `war-5000-a` | 5.000 / 1.000 | 1.000 + 1.000, 4.000 sold out, 35.214 request / 64,6 s, 0 % unexpected; p95 reserve **5.148 ms** (threshold 300 ms gagal, k6 exit 99); k6 puncak 1,45 GiB; ±190 MiB swap-out | ✅ 9/9, tepat 1.000 |
+| `experiment-no-lua` | 5.000 / 1.000 | 1.604 reservasi + checkout untuk 1.000 tiket | ❌ oversell, exit 1 |
+
+Log API/worker/paysim `war-5000-a`: 0 ERROR, 0 WARN. Log `experiment-no-lua`: 604 ERROR "payment received but
+category quota is exhausted; refund required" (satu per pembayaran kelebihan), 0 lainnya.
+
+### Temuan
+
+- **Oversell tanpa Lua** (branch `experiment/riz-37-no-lua-oversell`, di-push, tidak di-merge): GET lalu SET membuat
+  Redis memberi 1.604 hold untuk 1.000 tiket. `CHECK (sold <= quota)` di PostgreSQL menahan tiket di 1.000, tapi
+  604 pembeli sudah membayar tanpa tiket. Script Lua atomik yang mencegahnya sejak awal.
+- **Latensi `war-5000-a` tidak lulus target** dan sebagian mengukur keterbatasan mesin: k6 butuh ±0,3 MiB/VU dan
+  VM 4 GB sudah swap. `.wslconfig` adalah konfigurasi global dan tidak diubah tanpa persetujuan. Analisis (pprof) dan
+  perbaikan terukur: RIZ-38.
+- **Join p95 4,6 s:** 5.000 join dalam detik pertama (simulasi jam buka) — bahan analisis RIZ-38.
+
+### Mutation test (`cmd/loadtest/verify.go`)
+
+| Mutasi | Test yang gagal |
+|---|---|
+| V1: `paid >= expected` (oversell lolos) | `TestEvaluate` (oversell) |
+| V2: `sold > quota` tidak dicek | awalnya **lolos** (kasus oversell juga menaikkan `paid`); ditambah kasus "sold column over quota" → `TestEvaluate` |
+| V3: hold/pending tidak dihitung dalam oversell | `TestEvaluate` (oversell) |
+| V4: key stok Redis hilang dianggap 0 | `TestEvaluate` (redis key lost) |
+| V5: kode tiket dobel tidak dicek | `TestEvaluate` (duplicate code) |
+| V6: `PAID_AFTER_EXPIRY` diabaikan | `TestEvaluate` (late payment) |
+| V7: "stabil" tanpa menunggu PENDING_PAYMENT | `TestEvaluate` (`settled`) |
+
+Query SQL `takeSnapshot` diuji oleh run sungguhan: lulus (`dev-500`, `war-5000-a`) dan dua jenis gagal yang berbeda
+(`smoke-100` kurang terjual, `experiment-no-lua` oversell + order menggantung), angka cocok dengan k6.
+
+### Gates
+
+- gofmt/goimports 0 file, `go mod tidy` bersih, vet + golangci-lint 3 tag set bersih, 0 `nolint` (dua yang sempat
+  tertulis di `cmd/loadtest` diganti penanganan error sungguhan sebelum commit; branch eksperimen juga lolos lint
+  tanpa skip), `sqlc diff` bersih, `make build`, `make test` ok, `sh -n loadtest/stack.sh` ok.
+- `make test-integration GOFLAGS=-count=1`: 31/31 paket ok, 0 race (3 m 07 s). `make test-e2e` ok (91 s).
+- Coverage `cmd/loadtest` 16.9 %: logika keputusan (`Evaluate`, `guardDatabase`, `parseCategories`, `buyerIP`)
+  diuji unit; sisanya I/O (migrasi, `COPY`, HTTP, query) yang dibuktikan oleh empat run sungguhan.
+- Lingkungan: stack load test dimatikan (`make loadtest-down`: 0 container `warticket-loadtest-*`, 0 proses);
+  container dev dan proyek lain tidak disentuh; DB dev tidak dipakai.
+

@@ -1,0 +1,8 @@
+run dev-500: 500 buyers, event 0e4ec500-e4ce-4ab6-b002-ce385e89d08e, 100 tickets
+reservation_success 100  checkout_success 100  sold_out 400
+http_reqs 7768 (207.3/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 152.1 ms  p99 176.5 ms  max 202.2 ms
+status    p95 20.5 ms  p99 51.1 ms  max 101.3 ms
+reserve   p95 185.7 ms  p99 203.8 ms  max 212.4 ms
+checkout  p95 128.3 ms  p99 134.3 ms  max 137.8 ms
+time_in_queue p50 3216.5 ms  p95 4358.9 ms

@@ -87,6 +87,9 @@ func TestEvaluate(t *testing.T) {
 			s.Categories[1].Sold, s.Categories[1].PaidQty, s.Categories[1].RedisStock = 213, 213, i64(-13)
 			s.Tickets, s.DistinctCodes = 1013, 1013
 		}, []string{"tiket PAID = expected", "sold = expected", "tidak ada oversell", "stok Redis = PostgreSQL", "stok Redis = 0"}},
+		// The sold column itself runs over the quota while the paid orders do not (a counter bug).
+		"sold column over quota": {func(s *Snapshot) { s.Categories[1].Sold = 201 },
+			[]string{"sold = expected", "tidak ada oversell", "stok Redis = PostgreSQL"}},
 		"undersold": {func(s *Snapshot) {
 			s.Categories[0].Sold, s.Categories[0].PaidQty, s.Categories[0].RedisStock = 790, 790, i64(10)
 			s.Tickets, s.DistinctCodes = 990, 990

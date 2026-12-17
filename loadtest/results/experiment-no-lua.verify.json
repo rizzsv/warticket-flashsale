@@ -1,0 +1,84 @@
+{
+  "checks": [
+    {
+      "name": "tiket PAID = expected",
+      "ok": true,
+      "detail": "SUM(qty) order PAID = 1000, expected 1000"
+    },
+    {
+      "name": "sold = expected",
+      "ok": true,
+      "detail": "SUM(sold) = 1000, expected 1000"
+    },
+    {
+      "name": "tidak ada oversell",
+      "ok": false,
+      "detail": "Festival sold 800 paid 800 held 0 pending 567 of 800; VIP sold 200 paid 200 held 0 pending 37 of 200"
+    },
+    {
+      "name": "stok Redis = PostgreSQL",
+      "ok": false,
+      "detail": "Festival redis 0, postgres says -567; VIP redis 0, postgres says -37"
+    },
+    {
+      "name": "stok Redis = 0",
+      "ok": true,
+      "detail": "total 0, 0 key hilang"
+    },
+    {
+      "name": "tidak ada tiket dobel",
+      "ok": true,
+      "detail": "1000 tiket, 1000 kode unik, 0 order PAID dengan jumlah tiket salah, 0 tiket untuk order belum PAID"
+    },
+    {
+      "name": "outbox pending = 0",
+      "ok": true,
+      "detail": "0 event belum dipublikasikan"
+    },
+    {
+      "name": "tidak ada reservasi/order menggantung",
+      "ok": false,
+      "detail": "HELD 0 tiket, PENDING_PAYMENT 604 tiket"
+    },
+    {
+      "name": "tidak ada pembayaran terlambat",
+      "ok": true,
+      "detail": "0 order PAID_AFTER_EXPIRY (dibayar tanpa tiket)"
+    }
+  ],
+  "event_id": "7e48d0c4-d02e-4480-9c2b-7f9d32467725",
+  "passed": false,
+  "snapshot": {
+    "expected_sold": 1000,
+    "categories": [
+      {
+        "name": "Festival",
+        "quota": 800,
+        "sold": 800,
+        "paid_qty": 800,
+        "held_qty": 0,
+        "pending_qty": 567,
+        "redis_stock": 0
+      },
+      {
+        "name": "VIP",
+        "quota": 200,
+        "sold": 200,
+        "paid_qty": 200,
+        "held_qty": 0,
+        "pending_qty": 37,
+        "redis_stock": 0
+      }
+    ],
+    "orders_by_status": {
+      "PAID": 1000,
+      "PENDING_PAYMENT": 604
+    },
+    "tickets": 1000,
+    "distinct_ticket_codes": 1000,
+    "paid_orders_with_wrong_ticket_count": 0,
+    "tickets_of_unpaid_orders": 0,
+    "outbox_pending": 0
+  },
+  "verified_at": "2026-12-17T03:52:13.151343762Z"
+}
