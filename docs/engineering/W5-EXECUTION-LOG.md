@@ -4,7 +4,7 @@
 |---|---|---|
 | RIZ-34 | W5-01 Waiting room virtual dengan token giliran | ✅ Done (PR #30, squash-merge) |
 | RIZ-35 | W5-02 Rate limiting token bucket di Redis | ✅ Done (PR #31, squash-merge) |
-| RIZ-36 | W5-03 Dashboard admin | ⬜ Backlog |
+| RIZ-36 | W5-03 Dashboard admin | 🟡 In Progress |
 | RIZ-37 | W5-04 Skrip load test k6 | ⬜ Backlog |
 | RIZ-38 | W5-05 Load test, tuning & hasil di README | ⬜ Backlog |
 
@@ -94,3 +94,56 @@ Semua file dikembalikan byte-identik (`cmp`).
 - Dev (`.env.example`, aturan default): user uji mengirim 6 reservasi tanpa token → 5× 403 `QUEUE_TOKEN_REQUIRED`
   dengan `RateLimit-Remaining` 4→0, ke-6 → 429 `RATE_LIMITED`, `Retry-After: 12`. Proses dihentikan per PID;
   0 ERROR, 0 token, 0 kredensial di log.
+
+## RIZ-36 — W5-03 Dashboard admin
+
+- **Branch:** `rizqsyafriano/riz-36-w5-03-dashboard-admin-stok-antrean` (dari `main` `d454839`)
+- **Linear:** Backlog → In Progress (2026-12-17)
+- **Kode:** `internal/dashboard` (stats service + cache Redis 1 s, handler, halaman `/admin` embed: HTML template,
+  JS, CSS, favicon), query sqlc `internal/dashboard/queries/stats.sql` (tanpa migrasi; semua lewat index yang ada),
+  `mq.Client.QueueDepths`, wiring di `app.NewAPI`.
+- **Temuan:** status order `PAID_AFTER_EXPIRY` (migrasi 000005) hampir terlewat dari daftar status; ditambahkan dan
+  diuji.
+- **Temuan lingkungan dev (bukan bug W5):** paysim di container mengirim webhook ke
+  `host.docker.internal:8082` (host Windows), sedangkan API yang dijalankan di WSL tidak bisa dijangkau dari situ;
+  27 order demo pertama tertahan `PENDING_PAYMENT` dan akan kedaluwarsa oleh sweeper worker (stok kembali). Demo
+  berikutnya memakai binary `bin/paysim` lokal di port 8091. Untuk load test (RIZ-37), API dan paysim harus berada
+  di jaringan yang sama.
+- **Demo dev:** API dengan `TRUSTED_PROXIES=127.0.0.1/32,::1/128` supaya skrip demo bisa mewakili 80 klien
+  berbeda lewat `X-Forwarded-For` (aturan rate limit tidak dilonggarkan). Data tambahan di DB dev: 4 event
+  "Demo Dashboard W5-03", ±320 user `demo36-*@dev.test`, reservasi/order demo. Tidak ada data dihapus.
+
+### Mutation test
+
+| Mutasi | Test yang gagal |
+|---|---|
+| D1: stats tanpa cek role admin | `TestIntegrationStatsFromSeededData` (user → bukan 403) |
+| D2: tanpa cache | `TestIntegrationStatsCachedForOneSecondThenMove` |
+| D3: cache tanpa TTL | `TestIntegrationStatsCachedForOneSecondThenMove` (PTTL −1) |
+| D4: HELD menghitung semua reservasi | `TestIntegrationStatsFromSeededData` |
+| D5: selisih "terakhir" = yang tertua | `TestIntegrationStatsFromSeededData` |
+| D6: status `PAID_AFTER_EXPIRY` tidak selalu dilaporkan | `TestIntegrationStatsFromSeededData` — awalnya **lolos** (data seed punya order di semua status); ditambah event tanpa order yang wajib melaporkan 5 status bernilai 0 |
+| D7: broker error menggagalkan stats | `TestIntegrationStatsFromSeededData` |
+| D8: query string dipantulkan ke halaman | `TestPageIsAShellWithStrictHeaders` |
+| D9: header CSP hilang | `TestPageIsAShellWithStrictHeaders` |
+| D10: JS merender HTML (`innerHTML`) | `TestAssetsAndTheStatsRouteIsProtected` |
+
+Mutasi SQL diterapkan ke kode hasil sqlc (`db/stats.sql.go`), karena file `.sql` tidak dibaca saat runtime. Semua file
+dikembalikan byte-identik (`cmp`).
+
+### Gates & verifikasi dev
+
+- gofmt/goimports 0 file, `go mod tidy` bersih, vet + golangci-lint 3 tag set bersih, 0 `nolint` baru, `sqlc diff`
+  bersih, `make build`, `make test` ok, `make test-e2e` ok (44.5 s).
+- `make test-integration`: run pertama **gagal** di dua test W4 yang tidak disentuh branch ini —
+  `TestIntegrationRelayPublishesWithinOneSecondOfCommit` (outbox) dan
+  `TestIntegrationHundredPaidOrdersThroughThePipelineMatchTheOrders` (report, timeout 60 s). Container RabbitMQ
+  butuh ±45 s untuk start (VM 4 GB, semua paket menyalakan container paralel; paket `dashboard` menambah satu stack
+  Postgres+Redis). Dua paket itu lalu lulus 2/2 saat dijalankan sendiri; dua run penuh tanpa cache
+  (`GOFLAGS=-count=1`) berikutnya lulus 30/30 paket, 0 race (196 s dan sekali lagi). Dicatat sebagai sensitivitas
+  waktu test W4 terhadap kontensi container, bukan regresi; tidak ada test yang diubah atau di-skip.
+- Coverage: `internal/dashboard` 86.0 %, `internal/platform/mq` 87.3 %.
+- Dev: dashboard dibuka di Chromium headless (Playwright dari cache lokal pengguna, tanpa instalasi global), login
+  admin, polling 2 s; nilai di tiga polling berurutan: stok 27 → 20 → 14, terjual 18 → 25 → 27, HELD 38 → 38 → 43,
+  antre 38 → 33 → 28; 0 error di console. API/worker/paysim lokal dihentikan per PID; 0 ERROR, 0 token, 0
+  kredensial/secret di log.

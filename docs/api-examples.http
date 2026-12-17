@@ -225,3 +225,18 @@ Content-Type: application/json
 # RateLimit-Reset: 60
 # {"error": {"code": "RATE_LIMITED", "message": "too many requests, retry after 12 seconds",
 #            "details": {"rule": "reservation", "retry_after_seconds": "12"}}}
+
+### W5-03: statistik dashboard admin (Requires Admin JWT). Halaman: http://localhost:8082/admin
+GET http://localhost:8082/v1/admin/events/<EVENT_ID>/stats
+Authorization: Bearer <ADMIN_JWT>
+
+# 200 OK (X-Cache: MISS, lalu HIT selama 1 detik)
+# {"generated_at": "…", "event": {"id": "…", "name": "…", "status": "PUBLISHED", …},
+#  "totals": {"quota": 90, "sold": 27, "held_qty": 43, "redis_stock": 14},
+#  "categories": [{"name": "VIP", "quota": 30, "sold": 7, "held_reservations": 14, "held_qty": 22, "redis_stock": 0,
+#                  "summary_tickets_sold": 7, "summary_revenue_idr": 5250000}, …],
+#  "queue": {"waiting": 28, "admitted": 1, "admit_rate": 3, "rate_overridden": true, "sold_out": false},
+#  "orders": {"PENDING_PAYMENT": 4, "PAID": 18, "FAILED": 0, "EXPIRED": 0, "PAID_AFTER_EXPIRY": 0},
+#  "dlq": {"available": true, "total": 0, "queues": {"order.paid.ticket.dlq": 0, …}},
+#  "latest_discrepancy": null}
+# 401 tanpa token, 403 untuk user biasa, 404 event tidak ada.

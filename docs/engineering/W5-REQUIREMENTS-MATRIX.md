@@ -39,6 +39,10 @@ RIZ-33 (W4, Done) → RIZ-34 → RIZ-35 → RIZ-36 → RIZ-37 → RIZ-38 → RIZ
 | W9 | "Request ke-6 dalam 1 menit" vs token bucket | AC1 | Burst of 5, then 1 token per 12 s; the 6th request in quick succession is refused | Token bucket is prescribed by the issue; ADR-004 § 3 states that spread-out requests can exceed 5 in a rolling minute. |
 | W10 | `RateLimit-*` headers | "header `RateLimit-*`" | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (three-field form of the IETF draft) + `Retry-After` | The draft has changed shape between versions; the three-field form is the widely deployed one. |
 | W11 | Real IP | "IP dari `RealIP`" + "Cuma percayai dari proxy yang dikenal" | chi `ClientIPFromXFF(TRUSTED_PROXIES…)` when configured, else TCP peer; chi `RealIP` (trusts headers from anyone) not used | `RealIP` would let any client pick its own IP and bypass per-IP limits. |
+| W13 | `/admin` "dilindungi role admin" (RIZ-36) | Page + stats endpoint | The page is a data-less shell served to anyone; it signs in via `/v1/auth/login` (token in `sessionStorage`) and every number and action comes from admin-only endpoints (401/403) | The API authenticates with bearer tokens only (no cookie session to protect a page load); a shell without data leaks nothing. Strict CSP (`script-src 'self'`, no inline script) and text-only rendering guard the token. |
+| W14 | Orders per status | "dari tabel rekap + query ringan dengan index" | `sales_summary` for sold/revenue (lags behind order.paid); a per-event `GROUP BY status` over `reservations` (by `idx_reservations_category_id`) ⋈ `orders` (unique `reservation_id`) for every status | `sales_summary` only covers PAID; other statuses need the order table. Bounded by one event and cached 1 s. |
+| W15 | DLQ count | "RabbitMQ management API atau `QueueDeclarePassive`" | `mq.Client.QueueDepths` (passive declare, no message touched), 1 s timeout; broker down → `dlq.available=false` + warning | No new credentials/port for the management API. |
+| W16 | Stats p95 < 50 ms measured where | AC3 | Integration test over HTTP against Testcontainers (computed and cached), plus during the RIZ-38 load test | The AC gives no environment; both are recorded. |
 | W12 | Load test vs per-IP limits | RIZ-37 runs 5,000 VUs from one machine | Decided in RIZ-37 and recorded there | Every VU shares one IP; the per-IP rules would stop the test. |
 
 Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D11).
@@ -56,6 +60,18 @@ Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D
 | Rules in one place | step 4 | `app.RateLimitRules(cfg)`, env `RATE_LIMIT_*` (`<requests>/<window>`, validated) | config tests (defaults = issue values, invalid formats, bounds) | ✅ |
 | DoD: ADR-004 | DoD | [`docs/adr/004-rate-limiting.md`](../adr/004-rate-limiting.md) | file present | ✅ |
 | W0–W5-01 unchanged | regression | e2e harness lifts the limits (one IP for every buyer) and states why; catalog `RegisterRoutes` takes read middlewares | `make test`, `make test-integration`, `make test-e2e` | ✅ |
+
+## RIZ-36 — W5-03 Dashboard admin · 🟡 implemented (PR pending)
+
+| Requirement | Acceptance criterion | Implementation | Test evidence | Status |
+|---|---|---|---|---|
+| Stats JSON: Redis stock per category, `ZCARD queue:{event}`, HELD count, orders per status, DLQ count, latest discrepancy | step 1 | `internal/dashboard` (`Service.Compute`, sqlc `dashboarddb`, `waitingroom.Service.Info`, `stock.RedisStore`, `mq.Client.QueueDepths`) | `TestIntegrationStatsFromSeededData` (seeded Postgres + Redis: every field exact, other event not leaking, missing Redis key → warning, broker down/absent → still served); `TestIntegrationPeekThenReplay` (`QueueDepths` on real RabbitMQ, missing queue → error) | ✅ |
+| Numbers move while the sale runs | AC1 | 2 s polling, 1 s cache | `TestIntegrationStatsCachedForOneSecondThenMove`; e2e `TestDashboard_StatsFollowTheSale` (hold → checkout → paid through the real API); dev demo with 80 buyers: stock 27 → 20 → 14, sold 18 → 25 → 27 across three polls; load test observation in RIZ-38 | ✅ (load-test observation pending RIZ-38) |
+| Admin only (403 for users) | AC2 | `auth.RequireAuth` + `RequireRole(admin)` on stats; page has no data (W13) | integration (none → 401, user → 403), e2e (anonymous 401, user 403), unit (page/asset headers, CSP, no reflected query, no `innerHTML`/`eval` in the script) | ✅ |
+| Stats p95 < 50 ms | AC3 | Redis cache `admin:stats:{event}` PX 1000; DB reads bounded by indexes | `TestIntegrationStatsLatency` (300 requests, `-race`): computed p50 3.23 ms / **p95 4.51 ms** / p99 5.51 ms; cached p50 0.83 ms / **p95 1.09 ms** | ✅ |
+| Page with auto refresh; admin actions | step 2–3 | `/admin` (`html/template`, `admin.js` fetch polling 2 s): replay DLQ, reconcile (report / fix), set `ADMIT_RATE` via existing admin endpoints | dev run (screenshot), unit page tests | ✅ |
+| Cache 1 s | step 4 | `CacheTTL = 1s`, `X-Cache` | `TestIntegrationStatsCachedForOneSecondThenMove` (HIT within TTL with identical body; PTTL ≤ 1 s; MISS with new values after) | ✅ |
+| DoD: screenshot in README | DoD | `docs/assets/admin-dashboard.png`, README § Dashboard Admin | file present | ✅ |
 
 ## DoD standar (applies to every issue)
 
