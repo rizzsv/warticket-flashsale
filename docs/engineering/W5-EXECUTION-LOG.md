@@ -4,7 +4,7 @@
 |---|---|---|
 | RIZ-34 | W5-01 Waiting room virtual dengan token giliran | ✅ Done (PR #30, squash-merge) |
 | RIZ-35 | W5-02 Rate limiting token bucket di Redis | ✅ Done (PR #31, squash-merge) |
-| RIZ-36 | W5-03 Dashboard admin | 🟡 In Progress |
+| RIZ-36 | W5-03 Dashboard admin | ✅ Done (PR #32, squash-merge) |
 | RIZ-37 | W5-04 Skrip load test k6 | ⬜ Backlog |
 | RIZ-38 | W5-05 Load test, tuning & hasil di README | ⬜ Backlog |
 
@@ -98,7 +98,7 @@ Semua file dikembalikan byte-identik (`cmp`).
 ## RIZ-36 — W5-03 Dashboard admin
 
 - **Branch:** `rizqsyafriano/riz-36-w5-03-dashboard-admin-stok-antrean` (dari `main` `d454839`)
-- **Linear:** Backlog → In Progress (2026-12-17)
+- **Linear:** Backlog → In Progress → Done setelah merge PR #32 (2026-12-17)
 - **Kode:** `internal/dashboard` (stats service + cache Redis 1 s, handler, halaman `/admin` embed: HTML template,
   JS, CSS, favicon), query sqlc `internal/dashboard/queries/stats.sql` (tanpa migrasi; semua lewat index yang ada),
   `mq.Client.QueueDepths`, wiring di `app.NewAPI`.

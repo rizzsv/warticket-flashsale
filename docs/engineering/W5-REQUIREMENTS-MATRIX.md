@@ -61,7 +61,7 @@ Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D
 | DoD: ADR-004 | DoD | [`docs/adr/004-rate-limiting.md`](../adr/004-rate-limiting.md) | file present | ✅ |
 | W0–W5-01 unchanged | regression | e2e harness lifts the limits (one IP for every buyer) and states why; catalog `RegisterRoutes` takes read middlewares | `make test`, `make test-integration`, `make test-e2e` | ✅ |
 
-## RIZ-36 — W5-03 Dashboard admin · 🟡 implemented (PR pending)
+## RIZ-36 — W5-03 Dashboard admin · ✅ Done (PR #32)
 
 | Requirement | Acceptance criterion | Implementation | Test evidence | Status |
 |---|---|---|---|---|
