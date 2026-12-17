@@ -44,10 +44,13 @@ func NewHandler(svc ServiceContract, log *slog.Logger) *Handler {
 }
 
 // RegisterRoutes mounts public and admin catalog routes on r.
-// adminMiddleware protects POST /v1/admin/events when provided.
-func (h *Handler) RegisterRoutes(r chi.Router, adminMiddlewares ...func(http.Handler) http.Handler) {
-	r.Get("/v1/events", h.ListEvents)
-	r.Get("/v1/events/{id}", h.GetEventDetail)
+// readMiddlewares wrap the public catalog reads (the catalog rate limit, W5-02); adminMiddlewares wrap the admin
+// routes.
+func (h *Handler) RegisterRoutes(r chi.Router, readMiddlewares []func(http.Handler) http.Handler,
+	adminMiddlewares ...func(http.Handler) http.Handler,
+) {
+	r.With(readMiddlewares...).Get("/v1/events", h.ListEvents)
+	r.With(readMiddlewares...).Get("/v1/events/{id}", h.GetEventDetail)
 
 	r.Group(func(admin chi.Router) {
 		for _, mw := range adminMiddlewares {
