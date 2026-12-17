@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"strconv"
 	"time"
 
@@ -111,11 +112,35 @@ func (s *RedisStore) Reserve(ctx context.Context, categoryID uuid.UUID, qty int3
 	if qty <= 0 {
 		return 0, ErrInvalidQuantity
 	}
+	if os.Getenv("EXPERIMENT_RESERVE_GETSET") == "1" {
+		return s.reserveGetSet(ctx, categoryID, qty)
+	}
 	raw, err := reserveScript.Run(ctx, s.client, []string{Key(categoryID)}, qty).Int64()
 	if err != nil {
 		return 0, fmt.Errorf("exec reserve lua for %s: %w", categoryID, err)
 	}
 	return mapReserveResult(raw)
+}
+
+// reserveGetSet is the EXPERIMENT of RIZ-37 (branch experiment/riz-37-no-lua-oversell, never merged): the check
+// and the decrement are two separate commands, GET then SET, instead of one Lua script. Between them another
+// request can read the same stock and both "take" the same ticket: the race the Lua script exists to prevent.
+func (s *RedisStore) reserveGetSet(ctx context.Context, categoryID uuid.UUID, qty int32) (int32, error) {
+	key := Key(categoryID)
+	cur, err := s.client.Get(ctx, key).Int64()
+	if errors.Is(err, goredis.Nil) {
+		return 0, ErrStockNotInitialized
+	}
+	if err != nil {
+		return 0, fmt.Errorf("get stock %s: %w", categoryID, err)
+	}
+	if cur < int64(qty) {
+		return 0, ErrSoldOut
+	}
+	if err := s.client.Set(ctx, key, cur-int64(qty), 0).Err(); err != nil {
+		return 0, fmt.Errorf("set stock %s: %w", categoryID, err)
+	}
+	return mapReserveResult(cur - int64(qty))
 }
 
 // Release atomically increments stock:{category_id} by qty capped at quota (used for compensating rollback).
