@@ -32,6 +32,7 @@ while IFS= read -r line || [ -n "$$line" ]; do \
 done < "$(ENV_FILE)"
 endef
 
+.PHONY: loadtest-up loadtest-down loadtest-seed loadtest-run loadtest-verify
 .PHONY: help run run-worker run-paysim mq-ping verify-summary build test cover test-integration test-resilience test-e2e lint fmt tidy sqlc compose-up compose-down compose-logs db-ready migrate-up migrate-down migrate-status migrate-new seed psql redis-cli
 
 help: ## Show available Make targets
@@ -134,3 +135,25 @@ psql: ## Open an interactive psql shell in the dev Postgres container
 
 redis-cli: ## Open an interactive redis-cli shell in the dev Redis container
 	docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE) exec redis redis-cli
+
+# --- Load test (W5-04): an isolated stack, never the dev database. See loadtest/README.md. ---
+LT_USERS      ?= 5000
+LT_CATEGORIES ?= VIP:200,Festival:800
+LT_LOAD_ENV   := set -a; . loadtest/loadtest.env; set +a
+
+loadtest-up: ## Start a fresh, empty load-test stack (containers + API, worker, payment simulator)
+	@sh loadtest/stack.sh up
+
+loadtest-down: ## Stop the load-test stack (only its own processes and containers)
+	@sh loadtest/stack.sh down
+
+loadtest-seed: loadtest-up ## Fresh stack, then 1 event of 1,000 tickets and LT_USERS buyers with tokens (loadtest/data/)
+	@$(LT_LOAD_ENV); loadtest/.bin/loadtest seed -users $(LT_USERS) -categories "$(LT_CATEGORIES)"
+
+loadtest-run: ## Run the k6 war (VUS=<n> for fewer buyers); summaries go to loadtest/results/
+	@sh loadtest/stack.sh k6
+	@mkdir -p loadtest/results
+	@loadtest/.bin/k6 run $(if $(VUS),-e VUS=$(VUS)) $(if $(RUN),-e RUN_LABEL=$(RUN)) loadtest/war.js
+
+loadtest-verify: ## Check the run sold exactly the quota, without oversell or double tickets; exit 1 otherwise
+	@$(LT_LOAD_ENV); loadtest/.bin/loadtest verify $(if $(RUN),-out loadtest/results/$(RUN).verify.json)
