@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +87,59 @@ type Config struct {
 	QueueAdmitRate     int           `env:"QUEUE_ADMIT_RATE" envDefault:"50"`
 	QueueAdmitInterval time.Duration `env:"QUEUE_ADMIT_INTERVAL" envDefault:"1s"`
 	QueueAdmissionTTL  time.Duration `env:"QUEUE_ADMISSION_TTL" envDefault:"5m"`
+
+	// Rate limits (W5-02), written "<requests>/<window>": a caller may burst <requests> and then make <requests>
+	// per <window>. The defaults are the rules given in RIZ-35: reservations 5/min per user, joining a waiting
+	// room 10/min per IP, the catalog 60/min per IP.
+	RateLimitReservation RateRule `env:"RATE_LIMIT_RESERVATION" envDefault:"5/1m"`
+	RateLimitQueueJoin   RateRule `env:"RATE_LIMIT_QUEUE_JOIN" envDefault:"10/1m"`
+	RateLimitCatalog     RateRule `env:"RATE_LIMIT_CATALOG" envDefault:"60/1m"`
+	// TrustedProxies are the CIDRs of reverse proxies whose X-Forwarded-For is believed (W5-02). Empty, the client
+	// IP is the TCP peer and X-Forwarded-For is ignored.
+	TrustedProxies []string `env:"TRUSTED_PROXIES" envSeparator:","`
+}
+
+// RateRule is a rate limit read from the environment as "<requests>/<window>", e.g. "5/1m".
+type RateRule struct {
+	Limit  int
+	Window time.Duration
+}
+
+// UnmarshalText parses "<requests>/<window>".
+func (r *RateRule) UnmarshalText(text []byte) error {
+	limit, window, ok := strings.Cut(strings.TrimSpace(string(text)), "/")
+	if !ok {
+		return fmt.Errorf("rate limit %q must look like <requests>/<window>, e.g. 5/1m", text)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(limit))
+	if err != nil {
+		return fmt.Errorf("rate limit %q: requests must be a whole number", text)
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(window))
+	if err != nil {
+		return fmt.Errorf("rate limit %q: window must be a duration such as 1m", text)
+	}
+	r.Limit, r.Window = n, d
+	return nil
+}
+
+// String formats the rule the way it is configured.
+func (r RateRule) String() string {
+	return fmt.Sprintf("%d/%s", r.Limit, r.Window)
+}
+
+const (
+	maxRateLimit  = 1_000_000
+	minRateWindow = time.Second
+	maxRateWindow = 24 * time.Hour
+)
+
+func validateRateRule(name string, r RateRule) error {
+	if r.Limit < 1 || r.Limit > maxRateLimit || r.Window < minRateWindow || r.Window > maxRateWindow {
+		return fmt.Errorf("%s must allow 1 to %d requests per %s to %s, got %s", name, maxRateLimit, minRateWindow,
+			maxRateWindow, r)
+	}
+	return nil
 }
 
 const (
@@ -113,6 +168,13 @@ func Parse(environ map[string]string) (Config, error) {
 	cfg.AppEnv = strings.ToLower(strings.TrimSpace(cfg.AppEnv))
 	cfg.LogLevel = strings.ToLower(strings.TrimSpace(cfg.LogLevel))
 	cfg.LogFormat = strings.ToLower(strings.TrimSpace(cfg.LogFormat))
+	proxies := cfg.TrustedProxies[:0]
+	for _, p := range cfg.TrustedProxies {
+		if p = strings.TrimSpace(p); p != "" {
+			proxies = append(proxies, p)
+		}
+	}
+	cfg.TrustedProxies = proxies
 
 	if err := cfg.validate(); err != nil {
 		return Config{}, fmt.Errorf("validate config: %w", err)
@@ -206,6 +268,23 @@ func (c Config) validate() error {
 	}
 	if c.QueueAdmissionTTL < 10*time.Second || c.QueueAdmissionTTL > time.Hour {
 		errs = append(errs, fmt.Errorf("QUEUE_ADMISSION_TTL must be between 10s and 1h, got %s", c.QueueAdmissionTTL))
+	}
+	for _, r := range []struct {
+		name string
+		rule RateRule
+	}{
+		{"RATE_LIMIT_RESERVATION", c.RateLimitReservation},
+		{"RATE_LIMIT_QUEUE_JOIN", c.RateLimitQueueJoin},
+		{"RATE_LIMIT_CATALOG", c.RateLimitCatalog},
+	} {
+		if err := validateRateRule(r.name, r.rule); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for _, cidr := range c.TrustedProxies {
+		if _, err := netip.ParsePrefix(cidr); err != nil {
+			errs = append(errs, fmt.Errorf("TRUSTED_PROXIES must list CIDR prefixes such as 10.0.0.0/8, got %q", cidr))
+		}
 	}
 	if err := validateRetryDelays(c.MQRetryDelays); err != nil {
 		errs = append(errs, err)

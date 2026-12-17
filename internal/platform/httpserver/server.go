@@ -31,7 +31,13 @@ func NewRouter(cfg config.Config, log *slog.Logger, readiness ReadinessChecker, 
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(middleware.ClientIPFromRemoteAddr)
+	// The client IP (access log, per-IP rate limits) is the TCP peer, unless the peer is one of the configured
+	// reverse proxies: only then is X-Forwarded-For read, right to left, skipping trusted hops (W5-02).
+	if len(cfg.TrustedProxies) > 0 {
+		r.Use(middleware.ClientIPFromXFF(cfg.TrustedProxies...))
+	} else {
+		r.Use(middleware.ClientIPFromRemoteAddr)
+	}
 	r.Use(accessLogMiddleware(log))
 	r.Use(recovererMiddleware(log))
 

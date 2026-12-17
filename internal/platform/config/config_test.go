@@ -54,6 +54,11 @@ func TestParse(t *testing.T) {
 					cfg.MQRetryDelays[2] != 2*time.Minute {
 					t.Errorf("unexpected MQ_RETRY_DELAYS default (W4-06: 5s, 30s, 2m), got %v", cfg.MQRetryDelays)
 				}
+				if cfg.RateLimitReservation.String() != "5/1m0s" || cfg.RateLimitQueueJoin.String() != "10/1m0s" ||
+					cfg.RateLimitCatalog.String() != "60/1m0s" || len(cfg.TrustedProxies) != 0 {
+					t.Errorf("unexpected rate limit defaults (RIZ-35: 5/min, 10/min, 60/min, no proxy), got %s %s %s %q",
+						cfg.RateLimitReservation, cfg.RateLimitQueueJoin, cfg.RateLimitCatalog, cfg.TrustedProxies)
+				}
 				if cfg.QueueAdmitRate != 50 || cfg.QueueAdmitInterval != time.Second || cfg.QueueAdmissionTTL != 5*time.Minute {
 					t.Errorf("unexpected waiting room defaults (W5-01), got %d %s %s", cfg.QueueAdmitRate, cfg.QueueAdmitInterval,
 						cfg.QueueAdmissionTTL)
@@ -345,6 +350,66 @@ func TestParse(t *testing.T) {
 				m["QUEUE_ADMIT_RATE"] = "250"
 				m["QUEUE_ADMIT_INTERVAL"] = "200ms"
 				m["QUEUE_ADMISSION_TTL"] = "90s"
+			},
+			assertCfg: func(t *testing.T, cfg Config) {
+				if cfg.QueueAdmitRate != 250 || cfg.QueueAdmitInterval != 200*time.Millisecond || cfg.QueueAdmissionTTL != 90*time.Second {
+					t.Errorf("waiting room settings not applied: %d %s %s", cfg.QueueAdmitRate, cfg.QueueAdmitInterval, cfg.QueueAdmissionTTL)
+				}
+			},
+		},
+		{
+			name: "RATE_LIMIT_RESERVATION without window",
+			mutate: func(m map[string]string) {
+				m["RATE_LIMIT_RESERVATION"] = "5"
+			},
+			wantErr:     true,
+			errContains: "must look like <requests>/<window>",
+		},
+		{
+			name: "RATE_LIMIT_QUEUE_JOIN zero",
+			mutate: func(m map[string]string) {
+				m["RATE_LIMIT_QUEUE_JOIN"] = "0/1m"
+			},
+			wantErr:     true,
+			errContains: "RATE_LIMIT_QUEUE_JOIN must allow 1 to 1000000 requests",
+		},
+		{
+			name: "RATE_LIMIT_CATALOG window too short",
+			mutate: func(m map[string]string) {
+				m["RATE_LIMIT_CATALOG"] = "60/500ms"
+			},
+			wantErr:     true,
+			errContains: "RATE_LIMIT_CATALOG must allow",
+		},
+		{
+			name: "RATE_LIMIT_CATALOG bad window",
+			mutate: func(m map[string]string) {
+				m["RATE_LIMIT_CATALOG"] = "60/minute"
+			},
+			wantErr:     true,
+			errContains: "window must be a duration",
+		},
+		{
+			name: "TRUSTED_PROXIES not a CIDR",
+			mutate: func(m map[string]string) {
+				m["TRUSTED_PROXIES"] = "10.0.0.0/8,proxy.local"
+			},
+			wantErr:     true,
+			errContains: "TRUSTED_PROXIES must list CIDR prefixes",
+		},
+		{
+			name: "custom rate limits and trusted proxies",
+			mutate: func(m map[string]string) {
+				m["RATE_LIMIT_RESERVATION"] = " 20 / 30s "
+				m["TRUSTED_PROXIES"] = " 10.0.0.0/8, ,::1/128"
+			},
+			assertCfg: func(t *testing.T, cfg Config) {
+				if cfg.RateLimitReservation != (RateRule{Limit: 20, Window: 30 * time.Second}) {
+					t.Errorf("RATE_LIMIT_RESERVATION = %s", cfg.RateLimitReservation)
+				}
+				if len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0] != "10.0.0.0/8" || cfg.TrustedProxies[1] != "::1/128" {
+					t.Errorf("TRUSTED_PROXIES = %q", cfg.TrustedProxies)
+				}
 			},
 		},
 		{

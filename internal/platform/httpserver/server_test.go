@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/rizzsv/warticket-flashsale/internal/platform/config"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/logger"
@@ -233,4 +236,42 @@ func (w *syncWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.buf.Write(p)
+}
+
+// W5-02: X-Forwarded-For is read only when the TCP peer is a configured proxy; otherwise the peer is the client.
+func TestClientIPTrustsOnlyConfiguredProxies(t *testing.T) {
+	seen := func(cfg config.Config, remote, xff string) string {
+		t.Helper()
+		var got string
+		h := NewRouter(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, func(r chi.Router) {
+			r.Get("/ip", func(_ http.ResponseWriter, req *http.Request) { got = middleware.GetClientIP(req.Context()) })
+		})
+		req := httptest.NewRequest(http.MethodGet, "/ip", nil)
+		req.RemoteAddr = remote
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return got
+	}
+	direct := testConfig("prod")
+	behindProxy := testConfig("prod")
+	behindProxy.TrustedProxies = []string{"10.0.0.0/8"}
+
+	for _, tc := range []struct {
+		name        string
+		cfg         config.Config
+		remote, xff string
+		want        string
+	}{
+		{"no proxies configured: header ignored", direct, "203.0.113.5:1000", "198.51.100.1", "203.0.113.5"},
+		{"untrusted peer cannot spoof", behindProxy, "203.0.113.5:1000", "198.51.100.1", "203.0.113.5"},
+		{"trusted proxy: rightmost untrusted hop", behindProxy, "10.1.2.3:1000", "198.51.100.1, 192.0.2.4", "192.0.2.4"},
+		{"trusted chain skipped", behindProxy, "10.1.2.3:1000", "192.0.2.4, 10.9.9.9", "192.0.2.4"},
+		{"forged entry left of the real client", behindProxy, "10.1.2.3:1000", "1.1.1.1, 192.0.2.4", "192.0.2.4"},
+	} {
+		if got := seen(tc.cfg, tc.remote, tc.xff); got != tc.want {
+			t.Errorf("%s: client IP %q, want %q", tc.name, got, tc.want)
+		}
+	}
 }
