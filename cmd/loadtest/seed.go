@@ -156,9 +156,13 @@ func runSeed(ctx context.Context, args []string) error {
 	if err := writeJSON(filepath.Join(*outDir, "run.json"), run); err != nil {
 		return err
 	}
+	// The admin's token, to watch GET /v1/admin/events/{id}/stats (and /admin) during the run. Gitignored, 0600.
+	if err := writeJSON(filepath.Join(*outDir, "admin.json"), map[string]string{"token": adminToken}); err != nil {
+		return err
+	}
 	fmt.Printf("seeded %d users (%d buyers + 1 admin), event %s with %d tickets in %d categories; tokens valid until %s\n",
 		n, *buyers, run.EventID, run.ExpectedSold, len(run.Categories), expires.Format(time.RFC3339))
-	fmt.Printf("wrote %s/users.json and %s/run.json\n", *outDir, *outDir)
+	fmt.Printf("wrote %s/users.json, run.json and admin.json\n", *outDir)
 	return nil
 }
 

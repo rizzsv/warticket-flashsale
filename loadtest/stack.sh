@@ -6,6 +6,10 @@
 #   loadtest/stack.sh down    stop the processes this script started (by their PID files) and the containers
 #   loadtest/stack.sh status  show what is running
 #   loadtest/stack.sh k6      make sure the pinned k6 binary is in loadtest/.bin
+#   loadtest/stack.sh profile <name> [seconds]
+#                             CPU profile of the API and the worker over [seconds] (default 30), then a heap
+#                             profile of each, into loadtest/results/profiles/<name>-*.pprof (pprof listens on
+#                             loopback only: API 127.0.0.1:16060, worker 127.0.0.1:16061)
 #
 # Only resources of the "warticket-loadtest" Compose project and processes recorded in $RUN_DIR are touched.
 set -eu
@@ -73,8 +77,9 @@ case ${1:-} in
 up)
 	load_env
 	stop_processes
-	$COMPOSE down --remove-orphans >/dev/null 2>&1 || true
+	$COMPOSE down -v --remove-orphans >/dev/null 2>&1 || true
 	$COMPOSE up -d --wait
+	$COMPOSE exec -T postgres psql -q -U warticket -d warticket_loadtest -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
 	mkdir -p "$BIN" "$RUN_DIR"
 	go build -o "$BIN/api" ./cmd/api
 	go build -o "$BIN/worker" ./cmd/worker
@@ -82,15 +87,15 @@ up)
 	go build -o "$BIN/loadtest" ./cmd/loadtest
 	"$BIN/loadtest" migrate
 	start paysim "$BIN/paysim"
-	start api "$BIN/api"
-	start worker "$BIN/worker"
+	start api env PPROF_ADDR=127.0.0.1:16060 "$BIN/api"
+	start worker env PPROF_ADDR=127.0.0.1:16061 "$BIN/worker"
 	wait_http "http://127.0.0.1:$HTTP_PORT/readyz"
 	wait_http "http://127.0.0.1:$PAYSIM_PORT/healthz"
 	echo "load-test stack is up: API http://127.0.0.1:$HTTP_PORT, logs in $RUN_DIR"
 	;;
 down)
 	stop_processes
-	$COMPOSE down --remove-orphans
+	$COMPOSE down -v --remove-orphans
 	;;
 status)
 	for name in api worker paysim; do
@@ -106,8 +111,21 @@ status)
 k6)
 	ensure_k6
 	;;
+profile)
+	name=${2:?usage: $0 profile <name> [seconds]}
+	secs=${3:-30}
+	out=loadtest/results/profiles
+	mkdir -p "$out"
+	curl -fsS -o "$out/$name-api-cpu.pprof" "http://127.0.0.1:16060/debug/pprof/profile?seconds=$secs" &
+	api_cpu=$!
+	curl -fsS -o "$out/$name-worker-cpu.pprof" "http://127.0.0.1:16061/debug/pprof/profile?seconds=$secs"
+	wait $api_cpu
+	curl -fsS -o "$out/$name-api-heap.pprof" "http://127.0.0.1:16060/debug/pprof/heap"
+	curl -fsS -o "$out/$name-worker-heap.pprof" "http://127.0.0.1:16061/debug/pprof/heap"
+	ls -l "$out/$name"-*
+	;;
 *)
-	echo "usage: $0 up|down|status|k6" >&2
+	echo "usage: $0 up|down|status|k6|profile" >&2
 	exit 2
 	;;
 esac

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 )
@@ -19,6 +21,9 @@ const (
 	defaultPageLimit int32 = 20
 	maxPageLimit     int32 = 100
 	defaultCacheTTL        = 3 * time.Second
+	// eventLoadTimeout bounds a shared event load: it runs detached from the caller that started it (see
+	// GetEventDetail), so it needs its own limit.
+	eventLoadTimeout = 5 * time.Second
 )
 
 var (
@@ -92,6 +97,8 @@ type Service struct {
 	stockReader StockReader
 	cacheTTL    time.Duration
 	log         *slog.Logger
+	// loads collapses concurrent cache misses for one event into one database load (W5-05).
+	loads singleflight.Group
 }
 
 // NewService constructs a catalog Service.
@@ -171,6 +178,34 @@ func (s *Service) GetEventDetail(ctx context.Context, eventID uuid.UUID) (EventD
 
 	s.log.Debug("catalog event cache miss", slog.String("event_id", eventID.String()))
 
+	// At a sale opening thousands of queue joins ask for the same event within a second, all while the cache is
+	// still cold or just expired. Without this almost every one of them queried PostgreSQL (the W5-05 load test
+	// counted 4,374 GetEventByID calls for 5,000 joins) and queued for the connection pool. Concurrent misses now share
+	// one load; it runs detached from the first caller's cancellation so the others are not failed by it.
+	ch := s.loads.DoChan(eventID.String(), func() (any, error) {
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), eventLoadTimeout)
+		defer cancel()
+		return s.loadEventDetail(loadCtx, eventID)
+	})
+	select {
+	case <-ctx.Done():
+		return EventDetail{}, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return EventDetail{}, res.Err
+		}
+		detail, ok := res.Val.(EventDetail)
+		if !ok {
+			return EventDetail{}, fmt.Errorf("event load returned %T", res.Val)
+		}
+		// Callers share the loaded value: give each its own categories slice.
+		detail.Categories = slices.Clone(detail.Categories)
+		return detail, nil
+	}
+}
+
+// loadEventDetail reads the event and its categories (live stock from Redis when available) and caches it.
+func (s *Service) loadEventDetail(ctx context.Context, eventID uuid.UUID) (EventDetail, error) {
 	ev, err := s.repo.GetEventByID(ctx, eventID)
 	if err != nil {
 		return EventDetail{}, err

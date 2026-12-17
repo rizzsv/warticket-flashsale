@@ -1,6 +1,7 @@
 # Load-test infrastructure (W5-04). An isolated Compose project ("warticket-loadtest"): its own network, ports and
-# containers, separate from the dev stack (deploy/docker-compose.dev.yml) and its volumes. PostgreSQL keeps its data
-# on tmpfs, so `make loadtest-down` leaves nothing behind and every `make loadtest-up` starts from an empty database.
+# containers, separate from the dev stack (deploy/docker-compose.dev.yml) and its volumes. Every data directory is on
+# tmpfs (no volume is created, not even the anonymous ones the images declare), so `make loadtest-down` leaves
+# nothing behind and every `make loadtest-up` starts from empty PostgreSQL, Redis and RabbitMQ.
 # The API, worker and payment simulator run as processes next to k6 (loadtest/stack.sh), see loadtest/README.md.
 name: warticket-loadtest
 
@@ -11,7 +12,9 @@ services:
       POSTGRES_USER: warticket
       POSTGRES_PASSWORD: loadtest
       POSTGRES_DB: warticket_loadtest
-    command: ["postgres", "-c", "max_connections=200"]
+    # pg_stat_statements counts every query and its time during a run (W5-05: find the hot queries with data).
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_preload_libraries=pg_stat_statements",
+              "-c", "pg_stat_statements.track=all"]
     ports:
       - "127.0.0.1:15436:5432"
     tmpfs:
@@ -26,6 +29,8 @@ services:
     image: redis:7.4.12-alpine
     ports:
       - "127.0.0.1:16382:6379"
+    tmpfs:
+      - /data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -40,6 +45,8 @@ services:
       RABBITMQ_DEFAULT_PASS: loadtest
     ports:
       - "127.0.0.1:15673:5672"
+    tmpfs:
+      - /var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 5s

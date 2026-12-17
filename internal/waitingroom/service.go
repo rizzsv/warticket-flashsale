@@ -5,9 +5,11 @@ package waitingroom
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"time"
 
 	"github.com/google/uuid"
@@ -73,7 +75,9 @@ type Service struct {
 	events EventLookup
 	cfg    Config
 	nowFn  func() time.Time
-	log    *slog.Logger
+	// intn returns a uniform int in [0, n); it spreads retry_after (SpreadRetryAfter). Replaced in tests.
+	intn func(n int) int
+	log  *slog.Logger
 }
 
 // NewService returns a Service.
@@ -81,7 +85,7 @@ func NewService(store *Store, signer *TokenSigner, events EventLookup, cfg Confi
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{store: store, signer: signer, events: events, cfg: cfg, nowFn: time.Now, log: log}
+	return &Service{store: store, signer: signer, events: events, cfg: cfg, nowFn: time.Now, intn: cryptoIntN, log: log}
 }
 
 // Join puts the user in the event's queue, or keeps their place if they already are, and returns their status.
@@ -127,8 +131,8 @@ func (s *Service) view(eventID, userID uuid.UUID, p Place) (View, error) {
 		return View{Status: StatusAdmitted, AdmissionToken: tok, ExpiresAt: &exp, AdmitRate: rate}, nil
 	}
 	wait := EstimatedWait(p.Position, rate)
-	v := View{Status: StatusWaiting, Position: p.Position, EstimatedWaitSeconds: wait, RetryAfterSeconds: RetryAfter(wait),
-		AdmitRate: rate}
+	v := View{Status: StatusWaiting, Position: p.Position, EstimatedWaitSeconds: wait,
+		RetryAfterSeconds: SpreadRetryAfter(RetryAfter(wait), s.intn), AdmitRate: rate}
 	if p.SoldOut {
 		// Admission is paused while every category is sold out; the place is kept in case stock comes back.
 		v.Status, v.EstimatedWaitSeconds = StatusSoldOut, 0
@@ -187,6 +191,27 @@ func EstimatedWait(position int64, rate int) int64 {
 		return 0
 	}
 	return (position + int64(rate) - 1) / int64(rate)
+}
+
+// SpreadRetryAfter turns a retry_after of r seconds into a uniform value in [⌈r/2⌉, r] (W5-05). Buyers who join in
+// the same second at a sale opening otherwise all get the same answer (10 s when far) and come back in lockstep:
+// the W5-05 load test saw status polls arrive in waves of ~4,000 every 10 s, and reservations and checkouts that
+// landed in a wave took up to 10× longer. The upper bound stays r, so "at most every 10 s" still holds.
+func SpreadRetryAfter(r int, intn func(n int) int) int {
+	low := (r + 1) / 2
+	if r <= 1 || intn == nil {
+		return r
+	}
+	return low + intn(r-low+1)
+}
+
+// cryptoIntN is intn backed by crypto/rand (as mq.jitter); it falls back to n-1 (no spread) if that fails.
+func cryptoIntN(n int) int {
+	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+	if err != nil {
+		return n - 1
+	}
+	return int(v.Int64())
 }
 
 // RetryAfter is how long a waiting client should wait before asking again: often when its turn is near, at most
