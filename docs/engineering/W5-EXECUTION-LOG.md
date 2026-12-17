@@ -5,7 +5,7 @@
 | RIZ-34 | W5-01 Waiting room virtual dengan token giliran | ✅ Done (PR #30, squash-merge) |
 | RIZ-35 | W5-02 Rate limiting token bucket di Redis | ✅ Done (PR #31, squash-merge) |
 | RIZ-36 | W5-03 Dashboard admin | ✅ Done (PR #32, squash-merge) |
-| RIZ-37 | W5-04 Skrip load test k6 | 🟡 PR pending |
+| RIZ-37 | W5-04 Skrip load test k6 | ✅ Done (PR #33, squash-merge) |
 | RIZ-38 | W5-05 Load test, tuning & hasil di README | ⬜ Backlog |
 
 ## RIZ-34 — W5-01 Waiting room virtual dengan token giliran
@@ -151,7 +151,7 @@ dikembalikan byte-identik (`cmp`).
 ## RIZ-37 — W5-04 Skrip load test k6
 
 - **Branch:** `rizqsyafriano/riz-37-w5-04-skrip-load-test-k6-5000-user` (dari `main` `44ef269`)
-- **Linear:** Backlog → In Progress
+- **Linear:** Backlog → In Progress → Done setelah merge PR #33 (2026-12-17)
 - **Kode:** `cmd/loadtest` (`migrate`, `seed`, `verify`; menolak DB selain `warticket_loadtest` di loopback),
   `loadtest/war.js`, `loadtest/docker-compose.yml` (project `warticket-loadtest`, Postgres di tmpfs),
   `loadtest/loadtest.env`, `loadtest/stack.sh`, target Makefile `loadtest-*`, `.gitignore` (`loadtest/.bin`,

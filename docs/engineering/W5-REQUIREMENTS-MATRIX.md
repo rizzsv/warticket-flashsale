@@ -81,7 +81,7 @@ Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D
 | Cache 1 s | step 4 | `CacheTTL = 1s`, `X-Cache` | `TestIntegrationStatsCachedForOneSecondThenMove` (HIT within TTL with identical body; PTTL ≤ 1 s; MISS with new values after) | ✅ |
 | DoD: screenshot in README | DoD | `docs/assets/admin-dashboard.png`, README § Dashboard Admin | file present | ✅ |
 
-## RIZ-37 — W5-04 Skrip load test k6 · 🟡 PR pending
+## RIZ-37 — W5-04 Skrip load test k6 · ✅ Done (PR #33)
 
 | Requirement | Acceptance criterion | Implementation | Test evidence | Status |
 |---|---|---|---|---|
