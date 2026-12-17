@@ -3,7 +3,7 @@
 | Issue | Title | Status |
 |---|---|---|
 | RIZ-34 | W5-01 Waiting room virtual dengan token giliran | ✅ Done (PR #30, squash-merge) |
-| RIZ-35 | W5-02 Rate limiting token bucket di Redis | 🟡 In Progress |
+| RIZ-35 | W5-02 Rate limiting token bucket di Redis | ✅ Done (PR #31, squash-merge) |
 | RIZ-36 | W5-03 Dashboard admin | ⬜ Backlog |
 | RIZ-37 | W5-04 Skrip load test k6 | ⬜ Backlog |
 | RIZ-38 | W5-05 Load test, tuning & hasil di README | ⬜ Backlog |
@@ -60,7 +60,7 @@ Semua file dikembalikan byte-identik (`cmp`), cadangan dihapus.
 ## RIZ-35 — W5-02 Rate limiting token bucket di Redis
 
 - **Branch:** `rizqsyafriano/riz-35-w5-02-rate-limiting-token-bucket-di` (dari `main` `a2d9a97`)
-- **Linear:** Backlog → In Progress (2026-12-17)
+- **Linear:** Backlog → In Progress → Done setelah merge PR #31 (2026-12-17)
 - **Kode:** `internal/ratelimit` (Lua token bucket, `Limiter`, `CallerKey`, `Middleware`), config `RATE_LIMIT_*`
   dan `TRUSTED_PROXIES`, router memakai `ClientIPFromXFF` hanya bila proxy dikonfigurasi, aturan dipasang di
   reservasi (sebelum klaim token admission), join antrean dan baca katalog. ADR-004. Tanpa migrasi.

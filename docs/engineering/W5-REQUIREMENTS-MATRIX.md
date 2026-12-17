@@ -43,7 +43,7 @@ RIZ-33 (W4, Done) → RIZ-34 → RIZ-35 → RIZ-36 → RIZ-37 → RIZ-38 → RIZ
 
 Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D11).
 
-## RIZ-35 — W5-02 Rate limiting token bucket di Redis · 🟡 implemented (PR pending)
+## RIZ-35 — W5-02 Rate limiting token bucket di Redis · ✅ Done (PR #31)
 
 | Requirement | Acceptance criterion | Implementation | Test evidence | Status |
 |---|---|---|---|---|
