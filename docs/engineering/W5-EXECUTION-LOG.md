@@ -3,7 +3,7 @@
 | Issue | Title | Status |
 |---|---|---|
 | RIZ-34 | W5-01 Waiting room virtual dengan token giliran | ✅ Done (PR #30, squash-merge) |
-| RIZ-35 | W5-02 Rate limiting token bucket di Redis | ⬜ Backlog |
+| RIZ-35 | W5-02 Rate limiting token bucket di Redis | 🟡 In Progress |
 | RIZ-36 | W5-03 Dashboard admin | ⬜ Backlog |
 | RIZ-37 | W5-04 Skrip load test k6 | ⬜ Backlog |
 | RIZ-38 | W5-05 Load test, tuning & hasil di README | ⬜ Backlog |
@@ -56,3 +56,41 @@ Semua file dikembalikan byte-identik (`cmp`), cadangan dihapus.
   1,6 s kemudian; reservasi dengan token → 201 `HELD`; pakai ulang → 403 `QUEUE_TOKEN_USED`; info antrean admin
   200, user 403. Data uji bersifat tambahan (reservasi kedaluwarsa sendiri oleh sweeper). Proses dihentikan SIGTERM
   per PID; 0 ERROR, 0 token (`eyJ`) dan 0 kredensial di log.
+
+## RIZ-35 — W5-02 Rate limiting token bucket di Redis
+
+- **Branch:** `rizqsyafriano/riz-35-w5-02-rate-limiting-token-bucket-di` (dari `main` `a2d9a97`)
+- **Linear:** Backlog → In Progress (2026-12-17)
+- **Kode:** `internal/ratelimit` (Lua token bucket, `Limiter`, `CallerKey`, `Middleware`), config `RATE_LIMIT_*`
+  dan `TRUSTED_PROXIES`, router memakai `ClientIPFromXFF` hanya bila proxy dikonfigurasi, aturan dipasang di
+  reservasi (sebelum klaim token admission), join antrean dan baca katalog. ADR-004. Tanpa migrasi.
+- **Dampak lintas milestone:** `catalog.Handler.RegisterRoutes` menerima middleware baca (2 test disesuaikan); harness
+  e2e menaikkan batas karena semua pembeli simulasi memakai 127.0.0.1 dan beberapa skenario sengaja mengulang
+  reservasi; satu test e2e baru menjalankan aturan asli.
+
+### Mutation test
+
+| Mutasi | Test yang gagal |
+|---|---|
+| R1: kapasitas +1 | `TestIntegrationBurstThenRefused`, `TestIntegrationRefillsAtTheRate` |
+| R2: tanpa refill | `TestIntegrationRefillsAtTheRate` |
+| R3: refill 2× lebih cepat | `TestIntegrationRefillsAtTheRate` |
+| R4: bucket tanpa batas atas | `TestIntegrationRefillsAtTheRate` — awalnya **lolos**: setelah idle lama key sudah kedaluwarsa (`PEXPIRE`) sehingga ikut membatasi. Test diperbaiki: idle di antara "penuh" dan "kedaluwarsa" |
+| R5: `ByIP` diabaikan | `TestCallerKey` |
+| R6: fail-closed (503) | `TestMiddlewareFailsOpen` |
+| R7: tanpa `Retry-After` | `TestIntegrationTwoInstancesShareTheLimit` |
+| R8: `X-Forwarded-For` selalu dipercaya | `TestClientIPTrustsOnlyConfiguredProxies` |
+| R9: reservasi tidak dibatasi | e2e `TestRateLimit_…` |
+| R10: reservasi per IP, bukan per user | e2e `TestRateLimit_…` (user lain ikut 429) |
+
+Semua file dikembalikan byte-identik (`cmp`).
+
+### Gates & verifikasi dev
+
+- gofmt 0 file (satu perataan struct dirapikan), `go mod tidy` bersih, vet + golangci-lint 3 tag set bersih, 0
+  `nolint` baru, `sqlc diff` bersih, `make build`, `make test` ok.
+- `make test-integration`: 29 paket ok, 0 DATA RACE (110 s); `internal/ratelimit` 95.3 %, `httpserver` 80.6 %.
+- `make test-e2e`: ok (39.7 s).
+- Dev (`.env.example`, aturan default): user uji mengirim 6 reservasi tanpa token → 5× 403 `QUEUE_TOKEN_REQUIRED`
+  dengan `RateLimit-Remaining` 4→0, ke-6 → 429 `RATE_LIMITED`, `Retry-After: 12`. Proses dihentikan per PID;
+  0 ERROR, 0 token, 0 kredensial di log.
