@@ -1,0 +1,113 @@
+#!/bin/sh
+# Load-test stack (W5-04): see loadtest/README.md.
+#
+#   loadtest/stack.sh up      start a fresh, empty stack: containers (loadtest/docker-compose.yml), migrations,
+#                             then the API, worker and payment simulator as local processes
+#   loadtest/stack.sh down    stop the processes this script started (by their PID files) and the containers
+#   loadtest/stack.sh status  show what is running
+#   loadtest/stack.sh k6      make sure the pinned k6 binary is in loadtest/.bin
+#
+# Only resources of the "warticket-loadtest" Compose project and processes recorded in $RUN_DIR are touched.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+COMPOSE="docker compose -f loadtest/docker-compose.yml"
+BIN=loadtest/.bin
+RUN_DIR=${LOADTEST_RUN_DIR:-loadtest/.run}
+# k6 v2.4.0, pinned by digest; the binary is copied out of the official image so nothing is installed globally.
+K6_IMAGE=grafana/k6@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+
+load_env() {
+	set -a
+	. loadtest/loadtest.env
+	set +a
+}
+
+ensure_k6() {
+	if [ -x "$BIN/k6" ] && "$BIN/k6" version 2>/dev/null | grep -q 'k6 v2.4.0'; then
+		return
+	fi
+	mkdir -p "$BIN"
+	docker pull -q "$K6_IMAGE" >/dev/null
+	cid=$(docker create "$K6_IMAGE")
+	docker cp "$cid:/usr/bin/k6" "$BIN/k6" >/dev/null
+	docker rm "$cid" >/dev/null
+	"$BIN/k6" version
+}
+
+stop_processes() {
+	for name in api worker paysim; do
+		pidfile="$RUN_DIR/$name.pid"
+		[ -f "$pidfile" ] || continue
+		pid=$(cat "$pidfile")
+		if kill -0 "$pid" 2>/dev/null; then
+			kill "$pid"
+			i=0
+			while kill -0 "$pid" 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+		fi
+		rm -f "$pidfile"
+	done
+}
+
+wait_http() {
+	i=0
+	until curl -fs -o /dev/null "$1"; do
+		i=$((i + 1))
+		if [ $i -gt 60 ]; then
+			echo "timed out waiting for $1 (logs in $RUN_DIR)" >&2
+			exit 1
+		fi
+		sleep 1
+	done
+}
+
+start() {
+	name=$1
+	shift
+	"$@" >"$RUN_DIR/$name.log" 2>&1 &
+	echo $! >"$RUN_DIR/$name.pid"
+}
+
+case ${1:-} in
+up)
+	load_env
+	stop_processes
+	$COMPOSE down --remove-orphans >/dev/null 2>&1 || true
+	$COMPOSE up -d --wait
+	mkdir -p "$BIN" "$RUN_DIR"
+	go build -o "$BIN/api" ./cmd/api
+	go build -o "$BIN/worker" ./cmd/worker
+	go build -o "$BIN/paysim" ./cmd/paysim
+	go build -o "$BIN/loadtest" ./cmd/loadtest
+	"$BIN/loadtest" migrate
+	start paysim "$BIN/paysim"
+	start api "$BIN/api"
+	start worker "$BIN/worker"
+	wait_http "http://127.0.0.1:$HTTP_PORT/readyz"
+	wait_http "http://127.0.0.1:$PAYSIM_PORT/healthz"
+	echo "load-test stack is up: API http://127.0.0.1:$HTTP_PORT, logs in $RUN_DIR"
+	;;
+down)
+	stop_processes
+	$COMPOSE down --remove-orphans
+	;;
+status)
+	for name in api worker paysim; do
+		pidfile="$RUN_DIR/$name.pid"
+		if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+			echo "$name running (pid $(cat "$pidfile"))"
+		else
+			echo "$name not running"
+		fi
+	done
+	$COMPOSE ps
+	;;
+k6)
+	ensure_k6
+	;;
+*)
+	echo "usage: $0 up|down|status|k6" >&2
+	exit 2
+	;;
+esac

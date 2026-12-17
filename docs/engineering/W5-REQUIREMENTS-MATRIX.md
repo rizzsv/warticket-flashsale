@@ -42,6 +42,14 @@ RIZ-33 (W4, Done) → RIZ-34 → RIZ-35 → RIZ-36 → RIZ-37 → RIZ-38 → RIZ
 | W13 | `/admin` "dilindungi role admin" (RIZ-36) | Page + stats endpoint | The page is a data-less shell served to anyone; it signs in via `/v1/auth/login` (token in `sessionStorage`) and every number and action comes from admin-only endpoints (401/403) | The API authenticates with bearer tokens only (no cookie session to protect a page load); a shell without data leaks nothing. Strict CSP (`script-src 'self'`, no inline script) and text-only rendering guard the token. |
 | W14 | Orders per status | "dari tabel rekap + query ringan dengan index" | `sales_summary` for sold/revenue (lags behind order.paid); a per-event `GROUP BY status` over `reservations` (by `idx_reservations_category_id`) ⋈ `orders` (unique `reservation_id`) for every status | `sales_summary` only covers PAID; other statuses need the order table. Bounded by one event and cached 1 s. |
 | W15 | DLQ count | "RabbitMQ management API atau `QueueDeclarePassive`" | `mq.Client.QueueDepths` (passive declare, no message touched), 1 s timeout; broker down → `dlq.available=false` + warning | No new credentials/port for the management API. |
+| W17 | "5.000 virtual user login" vs step 1 "export token ke file JSON" (RIZ-37) | Tokens minted by the seed | Seed inserts the buyers with one bcrypt hash (`COPY`) and issues their access tokens with the API's `TokenManager`; VUs start with a token | Login 5,000× would measure bcrypt cost 12, not the war; step 1 already prescribes exported tokens. |
+| W18 | `http_req_failed{type:unexpected} < 1%` (RIZ-37) | Threshold syntax with a tag nobody sets | Per-endpoint `http.expectedStatuses` (reserve 201/403/409, checkout 201/409/410, join/status 200) so `http_req_failed` counts only unexpected answers; threshold `http_req_failed: rate<0.01` | k6 cannot tag a request after its response; expected statuses are k6's mechanism for exactly this. `SOLD_OUT` is a correct answer in a war. |
+| W19 | 5,000 VUs from one IP vs per-IP limits (W12) | — | API trusts `X-Forwarded-For` only from loopback (`TRUSTED_PROXIES=127.0.0.1/32,::1/128`); each VU sends its own 10.x address | Default limits stay as they are and apply per buyer, as behind a real proxy. |
+| W20 | Where the stack runs | "Jalanin k6 dan seluruh stack di laptop yang sama → … jujur soal keterbatasannya" | Separate Compose project `warticket-loadtest` (own ports, tmpfs Postgres) + API/worker/paysim as local processes; seed/verify refuse any DB but `warticket_loadtest` on loopback | Never the dev DB; no Dockerfile needed; paysim must reach the API's webhook (the dev container cannot, RIZ-36 finding). |
+| W21 | Buyer seeing `SOLD_OUT` | not given | Keeps polling `SOLDOUT_GRACE` s (default 30) before leaving | Stock can return when a hold expires (D8); a client setting, not a business rule. |
+| W22 | "terjual tepat 1.000" | step 3 lists 5 checks | 9 checks: the 5 + no category above quota, Redis = Postgres per category, nothing HELD/PENDING, no `PAID_AFTER_EXPIRY` | Without them "exactly" could hide paid-without-ticket or stuck holds (the no-Lua experiment shows why). |
+| W23 | Threshold reserve p95 < 300 ms | "angka awal, sesuaikan" | Not changed. Full run on this laptop: p95 5,148 ms → threshold fails and is reported | Tuning and its measurements are RIZ-38; changing the target to pass is not allowed. |
+| W24 | Categories | "1 kategori atau 2" | 2: VIP 200 + Festival 800 (`LT_CATEGORIES`); buyers pick in proportion to quota and fall back on `SOLD_OUT` | Exercises the per-category stock keys and the multi-category sold-out flag. |
 | W16 | Stats p95 < 50 ms measured where | AC3 | Integration test over HTTP against Testcontainers (computed and cached), plus during the RIZ-38 load test | The AC gives no environment; both are recorded. |
 | W12 | Load test vs per-IP limits | RIZ-37 runs 5,000 VUs from one machine | Decided in RIZ-37 and recorded there | Every VU shares one IP; the per-IP rules would stop the test. |
 
@@ -72,6 +80,19 @@ Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D
 | Page with auto refresh; admin actions | step 2–3 | `/admin` (`html/template`, `admin.js` fetch polling 2 s): replay DLQ, reconcile (report / fix), set `ADMIT_RATE` via existing admin endpoints | dev run (screenshot), unit page tests | ✅ |
 | Cache 1 s | step 4 | `CacheTTL = 1s`, `X-Cache` | `TestIntegrationStatsCachedForOneSecondThenMove` (HIT within TTL with identical body; PTTL ≤ 1 s; MISS with new values after) | ✅ |
 | DoD: screenshot in README | DoD | `docs/assets/admin-dashboard.png`, README § Dashboard Admin | file present | ✅ |
+
+## RIZ-37 — W5-04 Skrip load test k6 · ✅ Done (PR #33)
+
+| Requirement | Acceptance criterion | Implementation | Test evidence | Status |
+|---|---|---|---|---|
+| One command each to seed, run, verify | AC1 | `make loadtest-seed` (fresh stack + event via admin API + buyers/tokens → `loadtest/data/`), `make loadtest-run` (k6 `loadtest/war.js`), `make loadtest-verify` (`cmd/loadtest verify`) | runs `smoke-100`, `dev-500`, `war-5000-a`, `experiment-no-lua` in `loadtest/results/` | ✅ |
+| Runs to completion on a laptop (smaller VUs allowed) | AC2 | `per-vu-iterations`, 1 iteration per VU, all start together; `VUS`, `LT_USERS`, `LT_CATEGORIES` | `dev-500` (500 / 100): 100 sold, 9/9; `war-5000-a` (5,000 / 1,000): 5,000/5,000 iterations in 64.6 s, 1,000 reservations + checkouts, 0 % unexpected, verify 9/9 | ✅ (latency threshold fails, W23) |
+| Verify exits ≠ 0 on oversell | AC3 | `Evaluate` (9 checks), exit 1 when any fails | unit `TestEvaluate` (oversell, undersold, lost key, double ticket, duplicate code, unpaid ticket, outbox, held, late payment); real: `experiment-no-lua` → 3 FAIL, exit 1; `smoke-100` (100 of 1,000) → 3 FAIL, exit 1 | ✅ |
+| Flow join → poll (honour `retry_after`) → reserve → checkout (`Idempotency-Key` UUID) | step 2 | `war.js` | every run; 0 unexpected outcomes | ✅ |
+| Metrics `reservation_success`, `sold_out`, `checkout_success`, `time_in_queue`; thresholds | step 2 | `war.js` custom metrics; thresholds W18/W23 | summaries in `loadtest/results/` | ✅ |
+| `handleSummary` → `loadtest/results/` | step 4 | JSON + text per run | files present, no tokens | ✅ |
+| Experiment without Lua shows oversell | testing | branch `experiment/riz-37-no-lua-oversell` (`EXPERIMENT_RESERVE_GETSET=1`: GET then SET), not merged | 1,604 reservations for 1,000 tickets; Postgres `CHECK` stops tickets at 1,000 but 604 paid orders get none (604 ERROR "refund required"); verify exit 1 | ✅ |
+| DoD: `loadtest/README.md` with how to run and machine specs | DoD | [`loadtest/README.md`](../../loadtest/README.md) | file present | ✅ |
 
 ## DoD standar (applies to every issue)
 

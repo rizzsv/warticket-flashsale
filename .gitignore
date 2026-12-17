@@ -22,3 +22,8 @@ coverage.*
 Thumbs.db
 .idea/
 .vscode/
+
+# Load test (W5-04): binaries, process logs/PIDs and generated buyer tokens stay local
+loadtest/.bin/
+loadtest/.run/
+loadtest/data/

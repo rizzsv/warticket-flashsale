@@ -1,0 +1,8 @@
+run smoke-100: 100 buyers, event 356217f0-eab7-4881-8eea-d232671b312b, 1000 tickets
+reservation_success 100  checkout_success 100  sold_out 0
+http_reqs 552 (129.5/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 177.7 ms  p99 178.8 ms  max 179.2 ms
+status    p95 35.6 ms  p99 39.7 ms  max 46.9 ms
+reserve   p95 103.8 ms  p99 106.5 ms  max 111.7 ms
+checkout  p95 173.9 ms  p99 177.5 ms  max 183.5 ms
+time_in_queue p50 3171.5 ms  p95 3233.2 ms

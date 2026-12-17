@@ -1,0 +1,8 @@
+run war-5000-a: 5000 buyers, event 003b7ed1-3419-4970-b586-4059d0f7e3fd, 1000 tickets
+reservation_success 1000  checkout_success 1000  sold_out 4000
+http_reqs 35214 (545.5/s)  http_req_failed 0.000%  unexpected_outcome 0.000%
+join      p95 4634.1 ms  p99 4938.8 ms  max 6088.0 ms
+status    p95 100.0 ms  p99 1052.3 ms  max 2314.8 ms
+reserve   p95 5148.3 ms  p99 6219.5 ms  max 6423.6 ms
+checkout  p95 5683.6 ms  p99 6208.6 ms  max 6652.0 ms
+time_in_queue p50 11563.0 ms  p95 19099.5 ms
