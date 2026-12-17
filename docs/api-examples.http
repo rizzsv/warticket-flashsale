@@ -216,3 +216,12 @@ Content-Type: application/json
 
 # 200 OK
 # {"event_id": "…", "waiting": 3120, "admitted": 250, "admit_rate": 100, "rate_overridden": true, "sold_out": false}
+
+### W5-02: rate limit. Request ke-6 dalam satu menit ke POST /v1/reservations (user sama):
+# 429 Too Many Requests
+# Retry-After: 12
+# RateLimit-Limit: 5
+# RateLimit-Remaining: 0
+# RateLimit-Reset: 60
+# {"error": {"code": "RATE_LIMITED", "message": "too many requests, retry after 12 seconds",
+#            "details": {"rule": "reservation", "retry_after_seconds": "12"}}}

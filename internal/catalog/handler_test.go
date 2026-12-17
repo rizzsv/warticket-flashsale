@@ -68,7 +68,7 @@ func TestHandlerEndpoints(t *testing.T) {
 	}
 
 	r := chi.NewRouter()
-	NewHandler(svc, discardLogger()).RegisterRoutes(r)
+	NewHandler(svc, discardLogger()).RegisterRoutes(r, nil)
 
 	tests := []struct {
 		name       string

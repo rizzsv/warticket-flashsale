@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -145,6 +146,8 @@ func recordWebhooks(next http.Handler, log *webhookLog) http.Handler {
 
 type options struct {
 	chaos paysim.Chaos
+	// env overrides the API configuration below, e.g. to restore the production rate limits.
+	env map[string]string
 }
 
 // env is one running system: API, simulator and worker, sharing the containers.
@@ -203,7 +206,7 @@ func newEnv(t *testing.T, opts options) *env {
 
 	apiSrv := httptest.NewUnstartedServer(nil)
 	apiURL := "http://" + apiSrv.Listener.Addr().String()
-	cfg, err := config.Parse(map[string]string{
+	environ := map[string]string{
 		"APP_ENV":                "staging",
 		"HTTP_PORT":              "8082",
 		"DATABASE_URL":           stack.Postgres.DSN,
@@ -216,7 +219,14 @@ func newEnv(t *testing.T, opts options) *env {
 		"SWEEPER_INTERVAL":       sweepEvery.String(),
 		"QUEUE_ADMIT_INTERVAL":   "50ms",
 		"LOG_FORMAT":             "text",
-	})
+		// Every simulated buyer connects from 127.0.0.1 and some scenarios retry reservations on purpose, so the
+		// W5-02 rate limits are lifted here; TestRateLimit_* runs with the real rules.
+		"RATE_LIMIT_RESERVATION": "1000000/1m",
+		"RATE_LIMIT_QUEUE_JOIN":  "1000000/1m",
+		"RATE_LIMIT_CATALOG":     "1000000/1m",
+	}
+	maps.Copy(environ, opts.env)
+	cfg, err := config.Parse(environ)
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}

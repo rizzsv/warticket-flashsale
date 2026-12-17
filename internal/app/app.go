@@ -30,6 +30,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/platform/postgres"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/redis"
 	"github.com/rizzsv/warticket-flashsale/internal/platform/webhooksig"
+	"github.com/rizzsv/warticket-flashsale/internal/ratelimit"
 	"github.com/rizzsv/warticket-flashsale/internal/reconcile"
 	"github.com/rizzsv/warticket-flashsale/internal/report"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation"
@@ -53,6 +54,24 @@ type Deps struct {
 func WaitingRoomConfig(cfg config.Config) waitingroom.Config {
 	return waitingroom.Config{
 		DefaultAdmitRate: cfg.QueueAdmitRate, AdmissionTTL: cfg.QueueAdmissionTTL, Interval: cfg.QueueAdmitInterval,
+	}
+}
+
+// Rate limit rules (W5-02). The reservation bucket belongs to the logged-in user; joining a waiting room and
+// reading the catalog are limited per client IP, as RIZ-35 specifies.
+const (
+	RuleReservation = "reservation"
+	RuleQueueJoin   = "queue_join"
+	RuleCatalog     = "catalog"
+)
+
+// RateLimitRules returns every rate limit rule, configured in one place from cfg.
+func RateLimitRules(cfg config.Config) map[string]ratelimit.Rule {
+	return map[string]ratelimit.Rule{
+		RuleReservation: {Name: RuleReservation, Limit: cfg.RateLimitReservation.Limit, Window: cfg.RateLimitReservation.Window},
+		RuleQueueJoin: {Name: RuleQueueJoin, Limit: cfg.RateLimitQueueJoin.Limit, Window: cfg.RateLimitQueueJoin.Window,
+			ByIP: true},
+		RuleCatalog: {Name: RuleCatalog, Limit: cfg.RateLimitCatalog.Limit, Window: cfg.RateLimitCatalog.Window, ByIP: true},
 	}
 }
 
@@ -142,12 +161,24 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 	webhookHandler := order.NewWebhookHandler(webhookSvc, webhookSigner, log)
 
 	requireAuth := auth.RequireAuth(tokenMgr, log)
+	limiter := ratelimit.NewLimiter(d.Redis)
+	limits := map[string]func(http.Handler) http.Handler{}
+	for name, rule := range RateLimitRules(cfg) {
+		mw, err := ratelimit.Middleware(limiter, rule, log)
+		if err != nil {
+			return nil, err
+		}
+		limits[name] = mw
+	}
 	return httpserver.NewRouter(cfg, log, readiness, func(r chi.Router) {
 		authHandler.RegisterRoutes(r)
-		catalogHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
+		catalogHandler.RegisterRoutes(r, []func(http.Handler) http.Handler{limits[RuleCatalog]}, requireAuth,
+			auth.RequireRole(auth.RoleAdmin, log))
 		reconcile.NewHandler(reconciler, log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
-		queueHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
-		resvHandler.RegisterRoutes(r, requireAuth, waitingroom.RequireAdmission(queueSigner, queueStore, log))
+		queueHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log), limits[RuleQueueJoin])
+		// The user's reservation bucket is checked before the admission token is claimed.
+		resvHandler.RegisterRoutes(r, requireAuth, limits[RuleReservation],
+			waitingroom.RequireAdmission(queueSigner, queueStore, log))
 		orderHandler.RegisterRoutes(r, requireAuth, idem.Handler)
 		ticket.NewHandler(ticket.NewReader(d.Pool), log).RegisterRoutes(r, requireAuth)
 		report.NewHandler(report.NewStore(d.Pool), log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))

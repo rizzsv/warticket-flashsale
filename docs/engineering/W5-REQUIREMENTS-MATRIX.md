@@ -34,8 +34,28 @@ RIZ-33 (W4, Done) → RIZ-34 → RIZ-35 → RIZ-36 → RIZ-37 → RIZ-38 → RIZ
 | W4 | `SOLD_OUT` (RIZ-34 step 5) | "semua yang masih antre dapat status SOLD_OUT (berhentiin antrean)" | Admission stops while every category's Redis stock is 0; waiting users see `SOLD_OUT`; their places are kept and admission resumes if stock comes back | Stock returns when holds expire or payments fail; dropping the queue would lose the order. |
 | W5 | Token single use (RIZ-34 step 4) | "Satu token cuma bisa dipakai buat satu reservasi sukses" | `jti` = admission id claimed with `SET NX` for the request, kept on 201, given back otherwise | A failed attempt (sold out, validation) does not burn the user's turn; parallel requests with one token reach the handler once. |
 | W6 | Token format | "JWT pendek atau HMAC" | HS256 JWT, key derived from `JWT_SECRET`, `aud=warticket-queue` | No new secret to manage; cannot be confused with an access token. |
+| W7 | Rate limit values (RIZ-35) | "misal reservasi 5/menit per user, join antrean 10/menit per IP, katalog 60/menit per IP" | These three are the defaults, overridable by env `RATE_LIMIT_*` | Values taken from the issue, none invented; env lets tests and the load test state their own. |
+| W8 | Key for per-IP rules when logged in | step 2 "user_id dari context, fallback IP" vs examples "per IP" | `Rule.ByIP`: join and catalog always per IP, reservation per user (IP when anonymous) | Both texts hold: the default key is user-then-IP, the examples name IP for two rules. |
+| W9 | "Request ke-6 dalam 1 menit" vs token bucket | AC1 | Burst of 5, then 1 token per 12 s; the 6th request in quick succession is refused | Token bucket is prescribed by the issue; ADR-004 § 3 states that spread-out requests can exceed 5 in a rolling minute. |
+| W10 | `RateLimit-*` headers | "header `RateLimit-*`" | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (three-field form of the IETF draft) + `Retry-After` | The draft has changed shape between versions; the three-field form is the widely deployed one. |
+| W11 | Real IP | "IP dari `RealIP`" + "Cuma percayai dari proxy yang dikenal" | chi `ClientIPFromXFF(TRUSTED_PROXIES…)` when configured, else TCP peer; chi `RealIP` (trusts headers from anyone) not used | `RealIP` would let any client pick its own IP and bypass per-IP limits. |
+| W12 | Load test vs per-IP limits | RIZ-37 runs 5,000 VUs from one machine | Decided in RIZ-37 and recorded there | Every VU shares one IP; the per-IP rules would stop the test. |
 
 Details: [`docs/design/waiting-room.md`](../design/waiting-room.md) § 3 (D1–D11).
+
+## RIZ-35 — W5-02 Rate limiting token bucket di Redis · ✅ Done (PR #31)
+
+| Requirement | Acceptance criterion | Implementation | Test evidence | Status |
+|---|---|---|---|---|
+| 6th reservation within a minute (same user) → 429 + `Retry-After` | AC1 | `internal/ratelimit` (`token_bucket.lua`, `Limiter`, `Middleware`), rule `reservation` 5/1m per user mounted before `RequireAdmission` | `TestIntegrationBurstThenRefused` (5 allowed, 6th refused, retry 11–12 s); `TestIntegrationTwoInstancesShareTheLimit` (429 body `RATE_LIMITED`, `Retry-After`, `RateLimit-*`); e2e `TestRateLimit_ReservationPerUserJoinAndCatalogPerIP` (real API: 6th → 429, other user unaffected) | ✅ |
+| Consistent with 2 API instances | AC2 | Buckets only in Redis; time from `redis.call('TIME')` | `TestIntegrationTwoInstancesShareTheLimit`: two servers with their own Redis pools, one user alternating → 5 in total; 40 parallel requests from 4 users over both → exactly 5 each | ✅ |
+| Refill at the configured rate, tested with time | AC3 | Lua refill `elapsed × limit / window`, capped at limit, `PEXPIRE` until full + 1 s | `TestIntegrationRefillsAtTheRate`: one token back after `Retry-After`, full after a window, never above the limit after idling, steady load at 2× rate allowed ≈ burst + rate × time | ✅ |
+| Key per user when logged in, else IP; per-IP rules | step 2, testing | `CallerKey`, `Rule.ByIP` | unit `TestCallerKey` (user, per-IP rule with a user, anonymous, spoofed headers ignored, unknown IP); e2e join and catalog from one IP share the bucket | ✅ |
+| Trust `X-Forwarded-For` only from known proxies | pitfall | `TRUSTED_PROXIES` → chi `ClientIPFromXFF`; default TCP peer | `TestClientIPTrustsOnlyConfiguredProxies` (no proxies, untrusted peer, trusted chain, forged left entry); config validation of CIDRs | ✅ |
+| Fail-open with ERROR log | step 5 | `Middleware` passes the request on Redis error | `TestMiddlewareFailsOpen` (unreachable Redis → 201 ×3, 3 ERROR lines, no IP in the log) | ✅ |
+| Rules in one place | step 4 | `app.RateLimitRules(cfg)`, env `RATE_LIMIT_*` (`<requests>/<window>`, validated) | config tests (defaults = issue values, invalid formats, bounds) | ✅ |
+| DoD: ADR-004 | DoD | [`docs/adr/004-rate-limiting.md`](../adr/004-rate-limiting.md) | file present | ✅ |
+| W0–W5-01 unchanged | regression | e2e harness lifts the limits (one IP for every buyer) and states why; catalog `RegisterRoutes` takes read middlewares | `make test`, `make test-integration`, `make test-e2e` | ✅ |
 
 ## DoD standar (applies to every issue)
 

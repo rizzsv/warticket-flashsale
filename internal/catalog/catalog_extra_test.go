@@ -226,7 +226,7 @@ func TestCatalogHandlerAdditionalErrorBranches(t *testing.T) {
 
 	r := chi.NewRouter()
 	mw := func(next http.Handler) http.Handler { return next }
-	NewHandler(svc, nil).RegisterRoutes(r, mw)
+	NewHandler(svc, nil).RegisterRoutes(r, nil, mw)
 
 	now := time.Now().UTC()
 	validBody := func(name string) string {
