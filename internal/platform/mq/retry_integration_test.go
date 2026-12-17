@@ -388,6 +388,17 @@ func TestIntegrationPeekThenReplay(t *testing.T) {
 	ids := []string{publishOne(t, c, n), publishOne(t, c, n), publishOne(t, c, n)}
 	eventually(t, "3 messages in the DLQ", func() bool { return depth(t, n.dlq) == 3 })
 
+	// W5-03: the dashboard's count reads the depth without taking any message.
+	for range 2 {
+		depths, err := c.QueueDepths(context.Background(), n.dlq, n.queue)
+		if err != nil || depths[n.dlq] != 3 || depths[n.queue] != 0 {
+			t.Fatalf("QueueDepths = %v, %v", depths, err)
+		}
+	}
+	if _, err := c.QueueDepths(context.Background(), n.dlq, "no.such.queue"); err == nil {
+		t.Fatal("QueueDepths of a missing queue: no error")
+	}
+
 	for range 2 {
 		ds, total, err := c.Peek(context.Background(), n.dlq, 2)
 		if err != nil || total != 3 || len(ds) != 2 {

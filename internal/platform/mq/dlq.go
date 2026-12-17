@@ -42,6 +42,25 @@ func (c *Client) Peek(ctx context.Context, queue string, limit int) ([]Delivery,
 	return out, q.Messages, nil
 }
 
+// QueueDepths returns how many ready messages each queue holds (W5-03 dashboard). It only declares the queues
+// passively: no message is taken or moved. A queue that does not exist is an error.
+func (c *Client) QueueDepths(ctx context.Context, queues ...string) (map[string]int, error) {
+	ch, err := c.channel(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer c.closeChannel(ch, "queue depths")
+	out := make(map[string]int, len(queues))
+	for _, queue := range queues {
+		q, err := ch.QueueDeclarePassive(queue, true, false, false, false, nil)
+		if err != nil {
+			return nil, fmt.Errorf("mq: inspect queue %s: %w", queue, redact(err))
+		}
+		out[queue] = q.Messages
+	}
+	return out, nil
+}
+
 // ReplayResult reports one Replay run.
 type ReplayResult struct {
 	ID       string // HeaderReplayID of every message this run moved

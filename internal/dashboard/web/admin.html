@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WarTicket · Dashboard Admin</title>
+  <link rel="icon" href="/admin/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/admin/assets/admin.css">
+  <script src="/admin/assets/admin.js" defer></script>
+</head>
+<body data-poll-ms="{{.PollMS}}" data-event-id="{{.EventID}}">
+  <header>
+    <h1>WarTicket · Dashboard Admin</h1>
+    <div id="session" hidden>
+      <span id="who"></span>
+      <button type="button" id="logout">Keluar</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="login-view" class="card" hidden>
+      <h2>Masuk sebagai admin</h2>
+      <form id="login-form">
+        <label>Email <input type="email" name="email" autocomplete="username" required></label>
+        <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+        <button type="submit">Masuk</button>
+      </form>
+      <p class="hint">Token disimpan di sessionStorage tab ini saja. Semua data dibaca dari endpoint khusus admin.</p>
+    </section>
+
+    <section id="app-view" hidden>
+      <form id="event-form" class="toolbar">
+        <label>Event
+          <select id="event-select"><option value="">— pilih event —</option></select>
+        </label>
+        <label>atau ID <input id="event-id" name="event" size="38" placeholder="UUID event" value="{{.EventID}}"></label>
+        <button type="submit">Pantau</button>
+        <span id="status" role="status" aria-live="polite"></span>
+      </form>
+
+      <div id="stats" hidden>
+        <h2 id="event-name"></h2>
+        <p class="meta" id="event-meta"></p>
+
+        <div class="tiles">
+          <div class="tile"><span class="label">Sisa stok (Redis)</span><span class="value" id="t-stock">–</span></div>
+          <div class="tile"><span class="label">Terjual</span><span class="value" id="t-sold">–</span></div>
+          <div class="tile"><span class="label">Ditahan (HELD)</span><span class="value" id="t-held">–</span></div>
+          <div class="tile"><span class="label">Antrean menunggu</span><span class="value" id="t-waiting">–</span></div>
+          <div class="tile"><span class="label">Sudah di-admit</span><span class="value" id="t-admitted">–</span></div>
+          <div class="tile"><span class="label">Pesan di DLQ</span><span class="value" id="t-dlq">–</span></div>
+        </div>
+
+        <div class="grid">
+          <section class="card wide">
+            <h3>Stok per kategori</h3>
+            <table>
+              <thead><tr><th>Kategori</th><th class="num">Kuota</th><th class="num">Terjual (DB)</th><th class="num">Terjual (rekap)</th><th class="num">HELD</th><th class="num">Stok Redis</th><th>Rekonsiliasi</th></tr></thead>
+              <tbody id="categories"></tbody>
+            </table>
+          </section>
+
+          <section class="card">
+            <h3>Order per status</h3>
+            <table><tbody id="orders"></tbody></table>
+          </section>
+
+          <section class="card">
+            <h3>Waiting room</h3>
+            <p id="queue-info"></p>
+            <form id="rate-form" class="inline">
+              <label>ADMIT_RATE <input id="rate" type="number" min="1" max="100000" required></label>
+              <button type="submit">Simpan</button>
+            </form>
+          </section>
+
+          <section class="card">
+            <h3>Dead-letter queue</h3>
+            <table><tbody id="dlq"></tbody></table>
+          </section>
+
+          <section class="card">
+            <h3>Selisih stok terakhir</h3>
+            <p id="discrepancy"></p>
+          </section>
+        </div>
+        <ul id="warnings" class="warnings"></ul>
+        <p class="meta" id="updated"></p>
+      </div>
+      <p id="action-result" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+</body>
+</html>
