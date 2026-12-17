@@ -163,9 +163,10 @@ type env struct {
 }
 
 type category struct {
-	ID    uuid.UUID
-	Quota int32
-	Price int64
+	ID      uuid.UUID
+	EventID uuid.UUID
+	Quota   int32
+	Price   int64
 }
 
 func testLogger() *slog.Logger {
@@ -213,6 +214,7 @@ func newEnv(t *testing.T, opts options) *env {
 		"PAYMENT_BASE_URL":       simSrv.URL,
 		"PAYMENT_CALLBACK_URL":   apiURL + "/v1/webhooks/payment",
 		"SWEEPER_INTERVAL":       sweepEvery.String(),
+		"QUEUE_ADMIT_INTERVAL":   "50ms",
 		"LOG_FORMAT":             "text",
 	})
 	if err != nil {
@@ -469,6 +471,7 @@ func (e *env) newCategory(quota int32) category {
 	}, nil)
 	e.expect(r, http.StatusCreated, "create event")
 	var body struct {
+		ID         uuid.UUID `json:"id"`
 		Categories []struct {
 			ID uuid.UUID `json:"id"`
 		} `json:"categories"`
@@ -477,7 +480,7 @@ func (e *env) newCategory(quota int32) category {
 	if len(body.Categories) != 1 {
 		e.t.Fatalf("create event: %s", r.Body)
 	}
-	c := category{ID: body.Categories[0].ID, Quota: quota, Price: price}
+	c := category{ID: body.Categories[0].ID, EventID: body.ID, Quota: quota, Price: price}
 	e.categories = append(e.categories, c)
 	return c
 }
@@ -488,9 +491,56 @@ type reservationBody struct {
 	Status string    `json:"status"`
 }
 
+type queueView struct {
+	Status            string `json:"status"`
+	Position          int64  `json:"position"`
+	RetryAfterSeconds int    `json:"retry_after_seconds"`
+	AdmissionToken    string `json:"admission_token"`
+}
+
+// queue joins (join) or reads the user's place in the event's waiting room.
+func (e *env) queue(u user, eventID uuid.UUID, join bool) response {
+	if join {
+		return e.do(http.MethodPost, e.api+"/v1/events/"+eventID.String()+"/queue/join", u.Token, nil, nil)
+	}
+	return e.do(http.MethodGet, e.api+"/v1/events/"+eventID.String()+"/queue/status", u.Token, nil, nil)
+}
+
+// admit joins the event's waiting room and polls until the worker admits the user (W5-01); it returns the
+// admission token POST /v1/reservations needs.
+func (e *env) admit(u user, eventID uuid.UUID) string {
+	e.t.Helper()
+	r := e.queue(u, eventID, true)
+	e.expect(r, http.StatusOK, "join queue")
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var v queueView
+		r.decode(e.t, &v)
+		if v.Status == "ADMITTED" && v.AdmissionToken != "" {
+			return v.AdmissionToken
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("not admitted within 15 s: %s", r.Body)
+		}
+		time.Sleep(50 * time.Millisecond) // shorter than retry_after: the test worker admits every 50 ms
+		r = e.queue(u, eventID, false)
+		e.expect(r, http.StatusOK, "queue status")
+	}
+}
+
+// reserveWith posts a reservation with the given admission token ("" sends none).
+func (e *env) reserveWith(u user, c category, qty int32, queueToken string) response {
+	var h map[string]string
+	if queueToken != "" {
+		h = map[string]string{"X-Queue-Token": queueToken}
+	}
+	return e.do(http.MethodPost, e.api+"/v1/reservations", u.Token, map[string]any{"category_id": c.ID, "qty": qty}, h)
+}
+
+// reserve goes through the waiting room and reserves.
 func (e *env) reserve(u user, c category, qty int32) reservationBody {
 	e.t.Helper()
-	r := e.do(http.MethodPost, e.api+"/v1/reservations", u.Token, map[string]any{"category_id": c.ID, "qty": qty}, nil)
+	r := e.reserveWith(u, c, qty, e.admit(u, c.EventID))
 	e.expect(r, http.StatusCreated, "reserve")
 	var body reservationBody
 	r.decode(e.t, &body)

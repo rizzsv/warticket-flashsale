@@ -42,13 +42,16 @@ func NewHandler(svc ServiceContract, log *slog.Logger) *Handler {
 	}
 }
 
-// RegisterRoutes mounts authenticated reservation routes on r protected by authMiddleware.
-func (h *Handler) RegisterRoutes(r chi.Router, authMiddleware func(http.Handler) http.Handler) {
+// RegisterRoutes mounts authenticated reservation routes on r protected by authMiddleware. createMiddlewares
+// wrap only POST /v1/reservations, in order (rate limit, waiting room admission).
+func (h *Handler) RegisterRoutes(r chi.Router, authMiddleware func(http.Handler) http.Handler,
+	createMiddlewares ...func(http.Handler) http.Handler,
+) {
 	r.Group(func(pr chi.Router) {
 		if authMiddleware != nil {
 			pr.Use(authMiddleware)
 		}
-		pr.Post("/v1/reservations", h.Create)
+		pr.With(createMiddlewares...).Post("/v1/reservations", h.Create)
 		pr.Get("/v1/reservations/{id}", h.GetByID)
 		pr.Delete("/v1/reservations/{id}", h.Cancel)
 	})
@@ -156,6 +159,8 @@ func (h *Handler) writeDomainError(w http.ResponseWriter, err error, logMsg stri
 		httpx.WriteError(w, h.log, http.StatusConflict, "RESERVATION_IN_PROGRESS", "reservation is currently being processed")
 	case errors.Is(err, ErrEventNotOnSale):
 		httpx.WriteError(w, h.log, http.StatusConflict, "EVENT_NOT_ON_SALE", "event is not currently on sale")
+	case errors.Is(err, ErrQueueTokenRejected):
+		httpx.WriteError(w, h.log, http.StatusForbidden, "QUEUE_TOKEN_INVALID", "admission token is not for this event")
 	case errors.Is(err, ErrInvalidTransition):
 		httpx.WriteError(w, h.log, http.StatusConflict, "INVALID_STATE", "reservation can no longer be modified")
 	default:

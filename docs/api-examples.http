@@ -52,6 +52,7 @@ Content-Type: application/json
 ### Create Reservation (Requires Bearer JWT; qty 1..4, holds stock for 10m)
 POST http://localhost:8082/v1/reservations
 Authorization: Bearer <USER_JWT>
+X-Queue-Token: <ADMISSION_TOKEN>
 Content-Type: application/json
 
 {
@@ -190,3 +191,28 @@ Authorization: Bearer <ADMIN_JWT>
 
 # 200 OK
 # {"queue": "order.paid.ticket", "replay_id": "b1e2…", "replayed": 1, "remaining": 0}
+
+### W5-01: join waiting room event (Requires User JWT)
+POST http://localhost:8082/v1/events/<EVENT_ID>/queue/join
+Authorization: Bearer <USER_JWT>
+
+# 200 OK (Retry-After: 4)
+# {"status": "WAITING", "position": 412, "estimated_wait_seconds": 9, "retry_after_seconds": 5, "admit_rate": 50}
+
+### W5-01: status antrean; ADMITTED membawa token untuk POST /v1/reservations (X-Queue-Token)
+GET http://localhost:8082/v1/events/<EVENT_ID>/queue/status
+Authorization: Bearer <USER_JWT>
+
+# 200 OK
+# {"status": "ADMITTED", "admission_token": "eyJ…", "expires_at": "2026-12-17T10:05:00Z", "admit_rate": 50}
+# 404 NOT_IN_QUEUE bila belum join atau admission sudah dipakai/habis; SOLD_OUT bila semua kategori habis.
+
+### W5-01: ubah ADMIT_RATE event (Requires Admin JWT)
+PUT http://localhost:8082/v1/admin/events/<EVENT_ID>/queue/admit-rate
+Authorization: Bearer <ADMIN_JWT>
+Content-Type: application/json
+
+{"admit_rate": 100}
+
+# 200 OK
+# {"event_id": "…", "waiting": 3120, "admitted": 250, "admit_rate": 100, "rate_overridden": true, "sold_out": false}
