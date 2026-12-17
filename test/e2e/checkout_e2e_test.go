@@ -348,6 +348,11 @@ func TestFlashSale_ConcurrentBuyersHostileGateway_NoOversell(t *testing.T) {
 		soldOut bool
 	}
 	results := make([]purchase, len(buyers))
+	// Everyone goes through the waiting room first (W5-01), then all reserve at once.
+	tokens := make([]string, len(buyers))
+	for i, b := range buyers {
+		tokens[i] = e.admit(b, c.EventID)
+	}
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i, b := range buyers {
@@ -359,7 +364,7 @@ func TestFlashSale_ConcurrentBuyersHostileGateway_NoOversell(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			r := e.do(http.MethodPost, e.api+"/v1/reservations", b.Token, map[string]any{"category_id": c.ID, "qty": qty}, nil)
+			r := e.reserveWith(b, c, qty, tokens[i])
 			if r.Code == http.StatusConflict && r.errorCode() == "SOLD_OUT" {
 				results[i] = purchase{soldOut: true}
 				return

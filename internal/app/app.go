@@ -35,6 +35,7 @@ import (
 	"github.com/rizzsv/warticket-flashsale/internal/reservation"
 	"github.com/rizzsv/warticket-flashsale/internal/reservation/stock"
 	"github.com/rizzsv/warticket-flashsale/internal/ticket"
+	"github.com/rizzsv/warticket-flashsale/internal/waitingroom"
 )
 
 // Deps are the connections and settings shared by the API and the worker.
@@ -46,6 +47,13 @@ type Deps struct {
 	// background, so the API serves (checkout never needs the broker) while RabbitMQ is down.
 	MQ  *mq.Client
 	Log *slog.Logger
+}
+
+// WaitingRoomConfig is the waiting room part of cfg.
+func WaitingRoomConfig(cfg config.Config) waitingroom.Config {
+	return waitingroom.Config{
+		DefaultAdmitRate: cfg.QueueAdmitRate, AdmissionTTL: cfg.QueueAdmissionTTL, Interval: cfg.QueueAdmitInterval,
+	}
 }
 
 // NewMQClient returns the RabbitMQ client for cfg, declaring the application topology on every connect.
@@ -97,8 +105,18 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 	catalogSvc := catalog.NewService(catalogRepo, d.Pool, catalog.NewRedisEventCache(d.Redis), stockStore, log)
 	catalogHandler := catalog.NewHandler(catalogSvc, log)
 
+	// W5-01: reservations need a waiting room admission for the category's event.
+	queueSigner, err := waitingroom.NewTokenSigner(cfg.JWTSecret, cfg.JWTIssuer)
+	if err != nil {
+		return nil, err
+	}
+	queueStore := waitingroom.NewStore(d.Redis)
+	queueHandler := waitingroom.NewHandler(
+		waitingroom.NewService(queueStore, queueSigner, catalogSvc, WaitingRoomConfig(cfg), log), log)
+
 	resvSvc := reservation.NewService(reservation.NewPostgresRepository(d.Pool), catalogRepo, stockStore, resvLocker,
-		cfg.ReservationTTL, log, reservation.WithExpectedStock(reconciler.ExpectedAvailable))
+		cfg.ReservationTTL, log, reservation.WithExpectedStock(reconciler.ExpectedAvailable),
+		reservation.WithAdmissionCheck(waitingroom.EventGate))
 	resvHandler := reservation.NewHandler(resvSvc, log)
 
 	idemStore, err := idempotency.NewPostgresStore(d.Pool, cfg.IdempotencyTTL, cfg.IdempotencyLockTimeout)
@@ -128,7 +146,8 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 		authHandler.RegisterRoutes(r)
 		catalogHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
 		reconcile.NewHandler(reconciler, log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
-		resvHandler.RegisterRoutes(r, requireAuth)
+		queueHandler.RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
+		resvHandler.RegisterRoutes(r, requireAuth, waitingroom.RequireAdmission(queueSigner, queueStore, log))
 		orderHandler.RegisterRoutes(r, requireAuth, idem.Handler)
 		ticket.NewHandler(ticket.NewReader(d.Pool), log).RegisterRoutes(r, requireAuth)
 		report.NewHandler(report.NewStore(d.Pool), log).RegisterRoutes(r, requireAuth, auth.RequireRole(auth.RoleAdmin, log))
@@ -141,7 +160,7 @@ func NewAPI(ctx context.Context, d Deps, webhookSigner *webhooksig.Signer) (http
 	}), nil
 }
 
-// RunWorker runs the expired reservation sweeper, the expired order sweeper, idempotency key cleanup, Redis
+// RunWorker runs the waiting room admission job, the expired reservation sweeper, the expired order sweeper, idempotency key cleanup, Redis
 // stock reconciliation and, when d.MQ is set, the outbox relay and the RabbitMQ consumers, until ctx ends or the
 // reservation sweeper fails; it then stops the others and waits.
 func RunWorker(ctx context.Context, d Deps) error {
@@ -215,7 +234,13 @@ func RunWorker(ctx context.Context, d Deps) error {
 			})
 		}()
 	}
-	wg.Add(3)
+	// W5-01: waiting room admissions. Safe to run in several workers: the rate is enforced in Redis.
+	admitter := waitingroom.NewAdmitter(waitingroom.NewStore(d.Redis), catalogRepo, stockStore, WaitingRoomConfig(cfg), log)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		admitter.Run(ctx)
+	}()
 	go func() {
 		defer wg.Done()
 		reconciler.Run(ctx, cfg.ReconcileInterval, reconcile.ModeReport)

@@ -51,6 +51,18 @@ type Service struct {
 	log        *slog.Logger
 	// expectedStock computes the value a missing Redis stock key must be warmed up to.
 	expectedStock ExpectedStockFunc
+	// admissionCheck, when set, must accept the reservation's event (waiting room, W5-01).
+	admissionCheck AdmissionCheckFunc
+}
+
+// AdmissionCheckFunc decides whether the request in ctx was admitted to eventID by the waiting room. It returns
+// an error wrapping ErrQueueTokenRejected when it was not.
+type AdmissionCheckFunc func(ctx context.Context, eventID uuid.UUID) error
+
+// WithAdmissionCheck makes Reserve require a waiting room admission for the category's event. Production wiring
+// always sets it (waitingroom.EventGate); service-level tests leave it out.
+func WithAdmissionCheck(f AdmissionCheckFunc) Option {
+	return func(s *Service) { s.admissionCheck = f }
 }
 
 // ExpectedStockFunc returns the stock a category's Redis key must hold: quota − sold − HELD − PENDING_PAYMENT
@@ -124,6 +136,11 @@ func (s *Service) Reserve(ctx context.Context, userID, categoryID uuid.UUID, qty
 	now := s.nowFn().UTC()
 	if ev.Status != "PUBLISHED" || now.Before(ev.SaleStartsAt.UTC()) || !now.Before(ev.SaleEndsAt.UTC()) {
 		return Detail{}, ErrEventNotOnSale
+	}
+	if s.admissionCheck != nil {
+		if err := s.admissionCheck(ctx, ev.ID); err != nil {
+			return Detail{}, err
+		}
 	}
 
 	lockKey := UserEventLockKey(userID, ev.ID)
